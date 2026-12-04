@@ -45,15 +45,16 @@ function renderPosition(){
  $('#positionSummary').replaceChildren(...[
   ['你已持有',`${pct(result.current*100)}${capital===null?'':` / ${money(result.holdings)}`}`],
   ['剩余现金',`${pct((1-result.current)*100)}${capital===null?'':` / ${money(result.cash)}`}`],
-  ['整体规则本次调整',`${result.agreed?c.move>0?'增加 '+pp(c.move):c.move<0?'减少 '+pp(c.move):'0 个百分点':'0 个百分点'}${!result.canAct||localOffline?' · 仅试算':''}`],
+  ['整体规则本次调整',`${(result.agreed||result.reentry)?c.move>0?'增加 '+pp(c.move):c.move<0?'减少 '+pp(c.move):'0 个百分点':'0 个百分点'}${!result.canAct||localOffline?' · 仅试算':''}`],
  ].map(([label,value])=>{const div=document.createElement('div');const span=document.createElement('span');span.textContent=label;const strong=document.createElement('strong');strong.textContent=value;div.append(span,strong);return div;}));
  let conclusion;
  if(!result.analysisAvailable){conclusion=`${currentText}。行情基准未通过有效性检查，下面只保留已有数字的条件试算，不生成交易动作。`;}
+ else if(result.reentry){conclusion=`${currentText}。三个窗口连续 ${result.reentryCloses} 个收盘日均支持持仓，本次补回一档 ${pp(c.move)}${capital===null?'':`（约 ${money(Math.abs(c.moveAmount))}）`}，调整后 ${pct(c.after*100)}。`;}
  else if(!result.agreed){conclusion=`${currentText} → 保持 ${pct(result.current*100)}，本次调整 0 个百分点${capital===null?'':`（0.00 元）`}。原因是三个窗口没有统一目标，并不是没有完成计算。${result.bandWarning?` ${result.bandWarning}。`:''}`;
  }else if(c.move===0){conclusion=`${currentText}，统一目标 ${pct(c.target*100)}；相差 ${pp(c.gap)}，在 ${pp(result.deadband)}死区以内，本次不调整${capital===null?'':`（0.00 元）`}。`;
  }else{conclusion=`${currentText}，统一目标 ${pct(c.target*100)}，总差额为${c.gap>0?'还差':'多出'} ${pp(c.gap)}。假设下一次只走一档：${c.move>0?'增加':'减少'} ${pp(c.move)}${capital===null?'':`（${money(Math.abs(c.moveAmount))}）`}，仓位变为 ${pct(c.after*100)}。`;
  }
- if(!result.canAct||localOffline)conclusion+=` ${result.agreed?'这是试算结果，':'下方分窗口只是比较。'}${localOffline?'连接未恢复':result.reasons.join('；')||stage}，当前不把情景转换成交易动作。`;
+ if(!result.canAct||localOffline)conclusion+=` ${(result.agreed||result.reentry)?'这是试算结果，':'下方分窗口只是比较。'}${localOffline?'连接未恢复':result.reasons.join('；')||stage}，当前不把情景转换成交易动作。`;
  else if(c.move!==0)conclusion+=result.mode==='intraday'?' 这是盘中条件执行方案，收盘后还需复核；实际成交后请更新仓位。':' 这是正式收盘复核方案，请在下一可交易时段执行，不要重复下单。';
  $('#positionAdvice').textContent=conclusion;$('#overallPlan').textContent=conclusion;
  const warnBox=$('#bandWarningBox');
@@ -89,7 +90,12 @@ function render(data){
  if(!data.analysis)throw new Error('盘中分析尚在升级，请稍后刷新');
  const a=data.analysis,c=a.consensus||{},available=a.quality?.available,stale=!a.quality?.can_decide;
  const agreed=c.agreed&&Number.isFinite(c.exposure);
- const title=!available?'数据待恢复':agreed?`目标 ${pct(c.exposure*100)}`:'暂不调仓';
+ const starter = !localOffline && !agreed ? calculatePosition(data, '0') : null;
+ const starterReady = starter?.canAct && starter.reentry;
+ let title = '暂不调仓';
+ if (!available) title = '数据待恢复';
+ else if (agreed) title = `目标 ${pct(c.exposure*100)}`;
+ else if (starterReady) title = '低仓可补首档';
  $('#verdict').textContent=title;$('#topVerdict').textContent=title;
  $('#analysisMode').textContent=quoteLabel(a);
  $('#quoteBadge').textContent=localOffline?'连接中断':a.quote_quality?.status==='trading'?'行情及时':a.quote_quality?.status==='delayed'?'行情延迟':'最近报价';
@@ -97,7 +103,13 @@ function render(data){
  const targets=ORDER.map(k=>`${LABEL[k]}参考仓位 ${pct(Number.isFinite(a.windows?.[k]?.exposure)?a.windows[k].exposure*100:null)}`).join(' / ');
  $('#verdictSay').textContent=agreed?`当前点位 ${num(a.price)}，三窗口目标一致。填入你的现仓，可立即比较增减方向。${stale?' 当前为参考测算。':''}`:`三段历史算出的参考仓位不同：${targets}。当前没有统一目标；填写仓位后，可看保持不动的整体结果和各窗口情景。`;
  $('#targetExposure').textContent=agreed?pct(c.exposure*100):'不触发调仓';
- $('#targetDetail').textContent=agreed?'目标占沪深300策略资金池的比例':'三个窗口没有共同目标；现仓保持不动，下面仍可试算';
+ $('#targetDetail').textContent=agreed?'目标占沪深300策略资金池的比例':'三个窗口没有共同目标。填入现仓可复核。';
+ if (starterReady) {
+  const threshold = pct(data.reentry_repair.flat_threshold * 100);
+  $('#verdictSay').textContent = `收盘数据已确认。现仓不超过 ${threshold} 时，按最保守窗口补首档。`;
+  $('#targetExposure').textContent = pct(starter.overall.target * 100);
+  $('#targetDetail').textContent = `首档目标占沪深300策略资金池的比例。填入现仓计算本次金额。`;
+ }
  $('#topPrice').textContent=num(a.price);$('#topPe').textContent=`${num(a.pe)} / ${pct(a.pe_percentile)}`;$('#topErp').textContent=pct(a.erp,2);
  $('#topQuoteTime').textContent=`${ymd(a.date)} ${a.time||'日线'}`;
  $('#closeValue').textContent=num(a.price);$('#closeValue').className=a.change_pct>=0?'up':'down';$('#closeDate').textContent=`${ymd(a.date)} ${a.time||''} · ${a.source}`;

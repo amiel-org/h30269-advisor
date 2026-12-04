@@ -1,6 +1,19 @@
 // Pure arithmetic shared by the browser calculator and regression checks.
 // Scenario rows explain each window; they never override consensus, while
 // surfacing out-of-band overweight/underweight warnings when windows diverge.
+export function hs300CloseMatches(execution, target) {
+  return Number.isFinite(execution?.target) && Number.isFinite(target) && Math.abs(execution.target - target) < 1e-9;
+}
+
+export function hs300ReentryTarget(repair, current, windows) {
+  if (repair?.enabled !== true || repair.ready !== true || !Number.isFinite(repair.flat_threshold) ||
+      !Number.isFinite(repair.target_exposure) || repair.target_exposure <= current ||
+      current > repair.flat_threshold + 1e-9) return null;
+  const exposures = ['full', '10y', '5y'].map((key) => windows?.[key]?.exposure);
+  return exposures.every((exposure) => Number.isFinite(exposure) && exposure > 0)
+    ? Math.min(repair.target_exposure, ...exposures) : null;
+}
+
 export function calculatePosition(data, positionText, budgetText = '', options = {}) {
   const position = String(positionText ?? '').trim();
   const budget = String(budgetText ?? '').trim();
@@ -26,10 +39,12 @@ export function calculatePosition(data, positionText, budgetText = '', options =
   const execution = data.execution || {};
   const step = execution.step_size ?? .125;
   const deadband = execution.deadband ?? .05;
-  const plan = (target) => {
+  const plan = (target, reentry = false) => {
     if (!Number.isFinite(target) || target < 0 || target > 1) return null;
     const gap = target - current;
-    const move = Math.abs(gap) > deadband + 1e-9 ? Math.sign(gap) * Math.min(Math.abs(gap), step) : 0;
+    const cleanExtreme = execution.clean_extremes === true && (target === 0 || target === 1);
+    const move = reentry || cleanExtreme || Math.abs(gap) > deadband + 1e-9
+      ? Math.sign(gap) * Math.min(Math.abs(gap), step) : 0;
     return { target, gap, move, after: current + move,
       targetAmount: capital === null ? null : capital * target,
       gapAmount: capital === null ? null : capital * gap,
@@ -45,14 +60,16 @@ export function calculatePosition(data, positionText, budgetText = '', options =
   const consensus = analysis.consensus;
   const agreed = Boolean(consensus?.agreed && Number.isFinite(consensus.exposure) &&
     values.every((v) => Number.isFinite(v) && Math.abs(v - consensus.exposure) < 1e-9));
-  const overall = agreed ? plan(consensus.exposure) : { target: null, gap: null, move: 0,
+  const reentryTarget = !agreed && data?.consensus?.agreed === false && data?.quality?.actionable === true
+    ? hs300ReentryTarget(data.reentry_repair, current, analysis.windows) : null;
+  const reentry = reentryTarget !== null && reentryTarget > current;
+  const overall = agreed ? plan(consensus.exposure) : reentry ? plan(reentryTarget, true) : { target: null, gap: null, move: 0,
     after: current, targetAmount: null, gapAmount: null, moveAmount: capital === null ? null : 0,
     afterAmount: capital === null ? null : capital * current };
   const direction = overall.move > 0 ? 'buy' : overall.move < 0 ? 'sell' : 'hold';
-  const hasConfirmedTarget = execution.target !== undefined && execution.target !== null;
-  const targetMatches = !hasConfirmedTarget || (Number.isFinite(execution.target) && agreed && Math.abs(execution.target - overall.target) < 1e-9);
-  const directionConfirmed = direction === 'buy' ? execution.buy_confirmed === true
-    : direction === 'sell' ? execution.sell_confirmed === true : true;
+  const targetMatches = reentry || (agreed && hs300CloseMatches(execution, overall.target));
+  const directionConfirmed = reentry || (direction === 'buy' ? execution.buy_confirmed === true
+    : direction === 'sell' ? execution.sell_confirmed === true : true);
 
   let bandWarning = null;
   if (!agreed && windowMin !== null && windowMax !== null) {
@@ -64,7 +81,7 @@ export function calculatePosition(data, positionText, budgetText = '', options =
   }
 
   const reasons = [];
-  if (!agreed) reasons.push(bandWarning ? `三个窗口没有统一目标（${bandWarning}）` : '三个窗口没有统一目标');
+  if (!agreed && !reentry) reasons.push(bandWarning ? `三个窗口没有统一目标（${bandWarning}）` : '三个窗口没有统一目标');
   if (agreed && !targetMatches) reasons.push('盘中目标与已确认收盘目标不同，只能预演');
   if (agreed && direction !== 'hold' && !directionConfirmed) {
     reasons.push(direction === 'sell'
@@ -77,7 +94,8 @@ export function calculatePosition(data, positionText, budgetText = '', options =
     windowMin, windowMax, bandWarning,
     holdings: capital === null ? null : capital * current,
     cash: capital === null ? null : capital * (1 - current),
-    canAct: Boolean(agreed && targetMatches && directionConfirmed && analysis.quality?.can_decide && analysis.quality?.available),
+    reentry, reentryCloses: data?.reentry_repair?.floor_positive_closes ?? 0,
+    canAct: Boolean(direction !== 'hold' && targetMatches && directionConfirmed && analysis.quality?.can_decide && analysis.quality?.available),
     analysisAvailable: Boolean(analysis.quality?.available), targetMatches, directionConfirmed,
     mode, reasons, execution, analysis,
     step, deadband };

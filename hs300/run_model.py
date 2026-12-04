@@ -66,6 +66,12 @@ def main():
     live = run_backtest(series, cfg, signals, lag=1)
     same = run_backtest(series, cfg, signals, lag=0)
 
+    # Same engine with the locked-flat repair switched off: the honest A/B for
+    # the one rule that changes behaviour, so nobody has to trust a narrative.
+    raw_norepair = copy.deepcopy(cfg.raw)
+    raw_norepair["allocation"]["reentry_repair"]["enabled"] = False
+    norepair = run_backtest(series, Config(raw_norepair), signals, lag=1)
+
     # Zero-cash / zero-ETF-fee sensitivity reference
     raw_zero = copy.deepcopy(cfg.raw)
     raw_zero["execution"]["cash_yield_annual"] = 0.0
@@ -84,7 +90,14 @@ def main():
         "config_version": cfg.version, "rows": len(series),
         "window": [series.dates[first], series.dates[-1]],
         "model_next_close": {**live_metrics, "trades": len(live.steps),
-                             "turnover": round(live.turnover, 4), "avg_exposure": avg_w},
+                             "turnover": round(live.turnover, 4), "avg_exposure": avg_w,
+                             "locked_days": live.locked_days, "repair_days": live.repair_days},
+        "model_next_close_without_repair": {
+            **metrics(norepair.curve, risk_free_annual=rf),
+            "trades": len(norepair.steps), "turnover": round(norepair.turnover, 4),
+            "avg_exposure": round(sum(norepair.exposures) / len(norepair.exposures), 3),
+            "locked_days": norepair.locked_days, "repair_days": norepair.repair_days,
+        },
         "model_zero_cash_zero_fee": {**metrics(zero_run.curve, risk_free_annual=0.0),
                                      "trades": len(zero_run.steps),
                                      "turnover": round(zero_run.turnover, 4)},
@@ -105,6 +118,8 @@ def main():
         "turnover": live.turnover,
         "steps": [asdict(st) for st in live.steps],
         "hold_days": sum(1 for s in signals if s == HOLD),
+        "locked_days": live.locked_days,
+        "repair_days": live.repair_days,
         "current": {
             "date": cs["date"],
             "pe": cs["pe"],
@@ -129,12 +144,14 @@ def main():
         print(f"{tag:<32} CAGR(cal)={d['cagr_calendar_pct']:>6.2f}%  MaxDD={d['max_drawdown_pct']:>7.2f}%  Sharpe={d['sharpe']:>5.3f}")
 
     print(f"window {series.dates[first]} -> {series.dates[-1]}  rows={len(series)}  version={cfg.version}")
-    line("model v2.5 (realistic net)", results["model_next_close"])
-    line("model v2.5 (0% cash / 0% fee)", results["model_zero_cash_zero_fee"])
+    line(f"model {cfg.version} (realistic net)", results["model_next_close"])
+    line(f"model {cfg.version} (0% cash / 0% fee)", results["model_zero_cash_zero_fee"])
     line("buy & hold (net 0.20% fee)", results["benchmark_buy_hold"])
     line(f"hold @ {avg_w}", results["benchmark_matched_hold"])
     line(f"rebalanced @ {avg_w}", results["benchmark_matched_rebalanced"])
     print(f"\ncurrent {cs['date']}: PE={cs['pe']:.2f} PE_pct={cs['pe_percentile']:.1f}% ERP_pct={cs['erp_percentile']:.1f}% -> target={cs['target_exposure']}")
+    print(f"locked-flat days: with repair={live.locked_days}  without={norepair.locked_days}"
+          f"  (repair fired on {live.repair_days} days)")
     return 0
 
 

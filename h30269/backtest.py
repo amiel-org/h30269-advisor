@@ -225,9 +225,11 @@ def simulate_h30269(
         robust_overheat = all(v >= float(rel_cfg["strong_sell_min"]) for v in adj.values())
 
         if is_v32:
+            own120 = tgt_sig[s_idx] / tgt_sig[s_idx - 120] - 1.0
             day_overheat_ok = (
                 robust_overheat
                 and (t40 * 100.0 >= float(sell_cfg["target_40d_return_min"]))
+                and (own120 * 100.0 >= float(sell_cfg.get("target_120d_return_min") or 0.0))
                 and (dist_ma250 >= float(sell_cfg["ma250_distance_min"]))
             )
         else:
@@ -463,9 +465,9 @@ def main() -> None:
     print(f"H30269 Backtest ({rows[start_idx]['date']} -> {rows[-1]['date']}, {len(rows) - start_idx} days)")
     for label, s in [
         ("V3.1 Legacy (init 50% core)", v31_core50),
-        ("V3.2 Upgraded (init 50% core)", v32_core50),
+        (f"{cfg['model_version']} (init 50% core)", v32_core50),
         ("V3.1 Legacy (init 0% cash)", v31_core0),
-        ("V3.2 Upgraded (init 0% cash)", v32_core0),
+        (f"{cfg['model_version']} (init 0% cash)", v32_core0),
         ("100% H20269 Buy&Hold (net)", benchmarks["buy_hold_100_h20269_net"]),
     ]:
         f = s["full"]

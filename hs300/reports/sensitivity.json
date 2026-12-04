@@ -1,0 +1,272 @@
+{
+  "config_version": "v2.6",
+  "sample": [
+    "20110628",
+    "20261013"
+  ],
+  "baseline": {
+    "cagr_calendar_pct": 9.3913,
+    "max_drawdown_pct": -22.5656,
+    "sharpe": 0.6989,
+    "trades": 91,
+    "avg_exposure": 0.3993,
+    "locked_days": 27
+  },
+  "sweeps": [
+    {
+      "parameter": "pe_ladder_thresholds",
+      "cases": [
+        {
+          "label": "-20pp",
+          "cagr_calendar_pct": 4.1743,
+          "max_drawdown_pct": -3.292,
+          "sharpe": 0.8536,
+          "trades": 42,
+          "avg_exposure": 0.063,
+          "locked_days": 21
+        },
+        {
+          "label": "-10pp",
+          "cagr_calendar_pct": 6.4591,
+          "max_drawdown_pct": -19.0989,
+          "sharpe": 0.673,
+          "trades": 73,
+          "avg_exposure": 0.2434,
+          "locked_days": 27
+        },
+        {
+          "label": "baseline",
+          "cagr_calendar_pct": 9.3913,
+          "max_drawdown_pct": -22.5656,
+          "sharpe": 0.6989,
+          "trades": 91,
+          "avg_exposure": 0.3993,
+          "locked_days": 27
+        },
+        {
+          "label": "+10pp",
+          "cagr_calendar_pct": 9.4419,
+          "max_drawdown_pct": -26.808,
+          "sharpe": 0.6693,
+          "trades": 103,
+          "avg_exposure": 0.4614,
+          "locked_days": 21
+        },
+        {
+          "label": "+20pp",
+          "cagr_calendar_pct": 9.2845,
+          "max_drawdown_pct": -26.808,
+          "sharpe": 0.6127,
+          "trades": 87,
+          "avg_exposure": 0.5485,
+          "locked_days": 17
+        }
+      ]
+    },
+    {
+      "parameter": "erp_gate_band",
+      "cases": [
+        {
+          "label": "lo-10/hi-10",
+          "cagr_calendar_pct": 8.5162,
+          "max_drawdown_pct": -22.5656,
+          "sharpe": 0.6861,
+          "trades": 89,
+          "avg_exposure": 0.3675,
+          "locked_days": 19
+        },
+        {
+          "label": "lo-5/hi-5",
+          "cagr_calendar_pct": 8.7519,
+          "max_drawdown_pct": -22.5656,
+          "sharpe": 0.7105,
+          "trades": 92,
+          "avg_exposure": 0.3614,
+          "locked_days": 20
+        },
+        {
+          "label": "baseline",
+          "cagr_calendar_pct": 9.3913,
+          "max_drawdown_pct": -22.5656,
+          "sharpe": 0.6989,
+          "trades": 91,
+          "avg_exposure": 0.3993,
+          "locked_days": 27
+        },
+        {
+          "label": "lo+5/hi+5",
+          "cagr_calendar_pct": 8.1826,
+          "max_drawdown_pct": -22.5656,
+          "sharpe": 0.7006,
+          "trades": 93,
+          "avg_exposure": 0.3207,
+          "locked_days": 23
+        },
+        {
+          "label": "lo+10/hi+10",
+          "cagr_calendar_pct": 8.307,
+          "max_drawdown_pct": -22.5656,
+          "sharpe": 0.7264,
+          "trades": 104,
+          "avg_exposure": 0.2977,
+          "locked_days": 31
+        }
+      ]
+    },
+    {
+      "parameter": "hysteresis_pp",
+      "cases": [
+        {
+          "label": "0",
+          "cagr_calendar_pct": 8.8403,
+          "max_drawdown_pct": -22.5656,
+          "sharpe": 0.6462,
+          "trades": 103,
+          "avg_exposure": 0.4199,
+          "locked_days": 26
+        },
+        {
+          "label": "1",
+          "cagr_calendar_pct": 8.8924,
+          "max_drawdown_pct": -22.5656,
+          "sharpe": 0.653,
+          "trades": 94,
+          "avg_exposure": 0.409,
+          "locked_days": 25
+        },
+        {
+          "label": "baseline",
+          "cagr_calendar_pct": 9.3913,
+          "max_drawdown_pct": -22.5656,
+          "sharpe": 0.6989,
+          "trades": 91,
+          "avg_exposure": 0.3993,
+          "locked_days": 27
+        },
+        {
+          "label": "4",
+          "cagr_calendar_pct": 7.6323,
+          "max_drawdown_pct": -22.5656,
+          "sharpe": 0.6321,
+          "trades": 72,
+          "avg_exposure": 0.3227,
+          "locked_days": 22
+        }
+      ]
+    },
+    {
+      "parameter": "execution",
+      "cases": [
+        {
+          "label": "deadband 0.03",
+          "cagr_calendar_pct": 9.3913,
+          "max_drawdown_pct": -22.5656,
+          "sharpe": 0.6989,
+          "trades": 91,
+          "avg_exposure": 0.3993,
+          "locked_days": 27
+        },
+        {
+          "label": "baseline",
+          "cagr_calendar_pct": 9.3913,
+          "max_drawdown_pct": -22.5656,
+          "sharpe": 0.6989,
+          "trades": 91,
+          "avg_exposure": 0.3993,
+          "locked_days": 27
+        },
+        {
+          "label": "deadband 0.08",
+          "cagr_calendar_pct": 9.3913,
+          "max_drawdown_pct": -22.5656,
+          "sharpe": 0.6989,
+          "trades": 91,
+          "avg_exposure": 0.3993,
+          "locked_days": 27
+        },
+        {
+          "label": "sell confirm 3",
+          "cagr_calendar_pct": 9.476,
+          "max_drawdown_pct": -22.5656,
+          "sharpe": 0.6974,
+          "trades": 84,
+          "avg_exposure": 0.4049,
+          "locked_days": 22
+        },
+        {
+          "label": "buy confirm 2",
+          "cagr_calendar_pct": 9.2674,
+          "max_drawdown_pct": -22.5656,
+          "sharpe": 0.6907,
+          "trades": 85,
+          "avg_exposure": 0.3964,
+          "locked_days": 35
+        }
+      ]
+    },
+    {
+      "parameter": "reentry_repair",
+      "cases": [
+        {
+          "label": "off",
+          "cagr_calendar_pct": 9.7727,
+          "max_drawdown_pct": -22.5656,
+          "sharpe": 0.7314,
+          "trades": 87,
+          "avg_exposure": 0.3852,
+          "locked_days": 362
+        },
+        {
+          "label": "min_closes 1",
+          "cagr_calendar_pct": 9.4093,
+          "max_drawdown_pct": -22.5656,
+          "sharpe": 0.7003,
+          "trades": 91,
+          "avg_exposure": 0.4001,
+          "locked_days": 8
+        },
+        {
+          "label": "baseline(5)",
+          "cagr_calendar_pct": 9.3913,
+          "max_drawdown_pct": -22.5656,
+          "sharpe": 0.6989,
+          "trades": 91,
+          "avg_exposure": 0.3993,
+          "locked_days": 27
+        },
+        {
+          "label": "min_closes 20",
+          "cagr_calendar_pct": 9.4495,
+          "max_drawdown_pct": -22.5656,
+          "sharpe": 0.7037,
+          "trades": 90,
+          "avg_exposure": 0.3974,
+          "locked_days": 74
+        },
+        {
+          "label": "min_closes 60",
+          "cagr_calendar_pct": 9.6598,
+          "max_drawdown_pct": -22.5656,
+          "sharpe": 0.7211,
+          "trades": 90,
+          "avg_exposure": 0.3932,
+          "locked_days": 194
+        },
+        {
+          "label": "median target",
+          "cagr_calendar_pct": 9.3913,
+          "max_drawdown_pct": -22.5656,
+          "sharpe": 0.6989,
+          "trades": 91,
+          "avg_exposure": 0.3993,
+          "locked_days": 27
+        }
+      ]
+    }
+  ],
+  "cagr_range_pct": [
+    4.1743,
+    9.7727
+  ],
+  "note": "单参数扰动，全部为样本内结果；用于判断结论对参数是否敏感，不构成样本外验证。"
+}

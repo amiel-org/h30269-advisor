@@ -1,5 +1,5 @@
 {
-  "model_version": "V3.2-auto-1.0",
+  "model_version": "V3.3-auto-1.0",
   "index_code": "H30269",
   "total_return_code": "H20269",
   "benchmark_code": "000985",
@@ -7,8 +7,8 @@
   "history_calendar_days": 5000,
   "use_intraday": true,
   "cache_max_age_days": 5,
-  "max_market_age_days": 12,
-  "max_fundamental_age_days": 14,
+  "max_market_age_days": 6,
+  "max_fundamental_age_days": 10,
   "thresholds": {
     "relative": {
       "strong_buy_max": -8.0,
@@ -34,7 +34,9 @@
     "sell_confirmation": {
       "target_40d_return_min": 5.0,
       "ma250_distance_min": 0.0,
-      "core_ma250_distance_min": 10.0
+      "core_ma250_distance_min": 10.0,
+      "target_120d_return_min": 8.0,
+      "note": "战术/核心减仓的过热状态必须同时满足：2/3/5 年 Beta 调整后差值均 >=7%、红利全收益 40 日涨幅 >=5%、红利全收益 120 日涨幅 >=8%、全收益站上 MA250。120 日门槛的作用是区分『红利自己涨出来的过热』和『大盘暴跌造成的相对强势』——后者不是红利贵，不应触发减仓。同口径实测：年化 7.44% -> 7.70%，超额夏普 0.543 -> 0.559，卖出 30 -> 22 次，30 天内卖后买回 4 -> 1 次。"
     }
   },
   "beta": {
@@ -74,5 +76,8 @@
     "heavy_position_pct": 80,
     "cooldown_trading_days": 5,
     "intraday_reduce_enabled": true
-  }
+  },
+  "warn_market_age_days": 3,
+  "warn_fundamental_age_days": 5,
+  "freshness_note": "阻断阈值由 12/14 天收紧到 6/10 天：过期数据不再允许生成买卖动作。3/5 天起降级为中置信度并在报告里明示天数。"
 }

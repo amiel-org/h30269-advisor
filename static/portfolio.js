@@ -2,28 +2,34 @@ import { calculatePortfolioPosition } from "/static/portfolio-position.js";
 
 const $ = (s) => document.querySelector(s);
 const $$ = (s) => [...document.querySelectorAll(s)];
-const num = (v, d = 2) => Number.isFinite(Number(v))
+const isNumeric = (v) => v !== null && v !== "" && Number.isFinite(Number(v));
+const num = (v, d = 2) => isNumeric(v)
   ? Number(v).toLocaleString("zh-CN", { minimumFractionDigits: d, maximumFractionDigits: d })
   : "--";
-const pct = (v, d = 1) => Number.isFinite(Number(v)) ? `${num(v, d)}%` : "--";
-const signedPct = (v, d = 1) => Number.isFinite(Number(v)) ? `${Number(v) > 0 ? "+" : ""}${num(v, d)}%` : "--";
-const money = (v) => Number.isFinite(Number(v)) ? `${num(v, 0)} 元` : "--";
+const pct = (v, d = 1) => isNumeric(v) ? `${num(v, d)}%` : "--";
+const signedPct = (v, d = 1) => isNumeric(v) ? `${Number(v) > 0 ? "+" : ""}${num(v, d)}%` : "--";
+const money = (v) => isNumeric(v) ? `${num(v, 0)} 元` : "--";
+
+const positionFields = [
+  ["pfHsInput", "portfolio.hs300"],
+  ["pfDivInput", "portfolio.h30269"],
+  ["pfBudgetInput", "portfolio.budget"],
+  ["pfHsAmtInput", "portfolio.hs300Amt"],
+  ["pfDivAmtInput", "portfolio.h30269Amt"],
+  ["pfCashAmtInput", "portfolio.cashAmt"],
+  ["pfDivTacAmtInput", "portfolio.h30269TacticalAmt"],
+  ["pfDivTacPctInput", "portfolio.h30269TacticalPct"],
+];
 
 let lastData = null;
 let busy = false;
+let lastFetchFailed = false;
 let inputMode = "amount"; // default: direct RMB amount entry (much easier than mental %)
 
 try {
   const savedMode = localStorage.getItem("portfolio.inputMode");
   if (savedMode === "percent" || savedMode === "amount") inputMode = savedMode;
-  for (const [id, key] of [
-    ["pfHsInput", "portfolio.hs300"],
-    ["pfDivInput", "portfolio.h30269"],
-    ["pfBudgetInput", "portfolio.budget"],
-    ["pfHsAmtInput", "portfolio.hs300Amt"],
-    ["pfDivAmtInput", "portfolio.h30269Amt"],
-    ["pfCashAmtInput", "portfolio.cashAmt"],
-  ]) {
+  for (const [id, key] of positionFields) {
     const saved = localStorage.getItem(key);
     if (saved !== null) $(`#${id}`).value = saved;
   }
@@ -59,6 +65,7 @@ function resolveInputs() {
     return {
       hsPct: $("#pfHsInput").value,
       divPct: $("#pfDivInput").value,
+      divTacticalPctText: $("#pfDivTacPctInput").value,
       budget: $("#pfBudgetInput").value,
     };
   }
@@ -75,12 +82,14 @@ function resolveInputs() {
     return { hsPct: "-1", divPct: "0", budget: "" };
   }
   const total = hsAmt + divAmt + cashAmt;
+  const tacticalText = $("#pfDivTacAmtInput").value.trim();
   if (!(total > 0)) {
     return { hsPct: "", divPct: "", budget: "", emptyZero: true };
   }
   return {
-    hsPct: ((hsAmt / total) * 100).toFixed(4),
-    divPct: ((divAmt / total) * 100).toFixed(4),
+    hsPct: String(hsAmt / total * 100),
+    divPct: String(divAmt / total * 100),
+    divTacticalPctText: tacticalText ? String(Number(tacticalText) / total * 100) : "",
     budget: String(total),
   };
 }
@@ -133,7 +142,7 @@ function updateHeroFilled(plan) {
   const divM = plan.moves.h30269;
   const anyMove = hsM !== 0 || divM !== 0;
 
-  let title = "按你的实际持仓：今天保持不动，无需下单";
+  let title = "按当前数据暂缓调仓";
   let tone = "wait";
   if (anyMove) {
     const parts = [];
@@ -141,7 +150,7 @@ function updateHeroFilled(plan) {
     if (hsM < 0) parts.push(`沪深300减仓 ${pct(Math.abs(hsM) * 100)}${plan.amounts ? `（约 ${money(Math.abs(plan.amounts.moveHs))}）` : ""}`);
     if (divM > 0) parts.push(`红利低波加仓 ${pct(divM * 100)}${plan.amounts ? `（约 ${money(plan.amounts.moveDiv)}）` : ""}`);
     if (divM < 0) parts.push(`红利低波减仓 ${pct(Math.abs(divM) * 100)}${plan.amounts ? `（约 ${money(Math.abs(plan.amounts.moveDiv))}）` : ""}`);
-    title = `${plan.canAct ? "今日操作：" : "今日预演（暂不下单）："}${parts.join("；")}`;
+    title = `已确认方案 · ${parts.join(" / ")}`;
     tone = plan.moves.net > 0 ? "buy" : plan.moves.net < 0 ? "sell" : "warn";
   }
 
@@ -165,9 +174,7 @@ function updateHeroFilled(plan) {
   $("#heroCashAction").textContent = plan.amounts
     ? `调整后留存 ${pct(plan.after.cash * 100)}（约 ${money(plan.amounts.afterCash)}）`
     : `调整后留存 ${pct(plan.after.cash * 100)}`;
-  $("#heroCashReason").textContent = plan.moves.crossFunded > 0
-    ? `含跨资产直接对冲 ${pct(plan.moves.crossFunded * 100)}，无需额外掏现金`
-    : plan.moves.net === 0 ? "现金比例无变化，安心拿稳底线" : "已自动守住 ≥10% 现金安全垫";
+  $("#heroCashReason").textContent = plan.fundingText;
 }
 
 function renderCalculator() {
@@ -183,12 +190,21 @@ function renderCalculator() {
     updateHeroUnfilled(lastData);
     return;
   }
-  const plan = calculatePortfolioPosition(lastData, resolved.hsPct, resolved.divPct, resolved.budget);
+  const generatedAt = Date.parse(`${lastData.generated_at}+08:00`);
+  const expired = !Number.isFinite(generatedAt) || Date.now() - generatedAt > 5 * 60 * 1000;
+  const data = lastFetchFailed || expired ? {
+    ...lastData,
+    sleeves: {
+      hs300: { ...lastData.sleeves?.hs300, can_decide: false, available: false },
+      h30269: { ...lastData.sleeves?.h30269, blocked: true, blockers: ["请刷新后复核"] },
+    },
+  } : lastData;
+  const plan = calculatePortfolioPosition(data, resolved.hsPct, resolved.divPct, resolved.budget, resolved);
   if (!plan.valid) {
     $("#calcResults").hidden = true;
     if ($("#planBreakdownCard")) $("#planBreakdownCard").hidden = true;
-    $("#calcMessage").textContent = inputMode === "amount"
-      ? "只填专门投这两只指数的钱与现金（没有持仓的格子可填 0 或留空），或点上方「示例」一键体验。"
+    $("#calcMessage").textContent = !resolved.hsPct && !resolved.divPct && inputMode === "amount"
+      ? "填写这两个指数的市值和专用现金，也可选择上方示例。"
       : plan.reason;
     badge.className = "pf-pill";
     badge.textContent = "等待填写";
@@ -202,9 +218,8 @@ function renderCalculator() {
     ? plan.reasons.join("；")
     : "已按 50/50 基础预算 + 50% 平滑补位 + 5% 死区实时测算；单次单侧最多调整 10 个百分点。";
 
-  const hasMove = plan.moves.hs300 !== 0 || plan.moves.h30269 !== 0;
-  badge.className = `pf-pill ${plan.canAct ? (plan.moves.net >= 0 ? "buy" : "sell") : hasMove ? "warn" : ""}`;
-  badge.textContent = plan.canAct ? "可执行方案" : hasMove ? "预演参考" : "维持现仓";
+  badge.className = `pf-pill ${plan.canAct ? (plan.moves.net >= 0 ? "buy" : "sell") : ""}`;
+  badge.textContent = plan.canAct ? "已确认方案" : "暂无已确认动作";
 
   updateHeroFilled(plan);
 
@@ -307,7 +322,7 @@ function renderBacktest(bt) {
 
   $("#corrStrip").innerHTML = [
     `<span>回测跨度：<strong>${num(years, 1)} 年</strong>（${s.start} → ${s.end}）</span>`,
-    `<span>两套策略仓位相关性：<strong>${num(s.standalone_exposure_correlation, 3)}</strong>（牛熊天然互补）</span>`,
+    `<span>两套策略仓位相关性：<strong>${num(s.standalone_exposure_correlation, 3)}</strong></span>`,
     `<span>两指数日收益相关性：<strong>${num(s.daily_return_correlation, 3)}</strong></span>`,
   ].join("");
 
@@ -316,7 +331,7 @@ function renderBacktest(bt) {
 
   // 1. Clean 4-row primary summary table (concise labels -> zero horizontal overflow!)
   const coreList = [
-    ["★ 统一总资金池 v1.0（推荐）", bt.unified_v1_core50, true, silo50Cagr],
+    ["统一总资金池（研究配比）", bt.unified_v1_core50, true, silo50Cagr],
     ["分池各管各的（50/50 不互通）", bt.siloed_50_50_core50, false, null],
     ["只用沪深300单策略", bt.standalone_hs300_v25, false, null],
     ["只用红利低波单策略", bt.standalone_h30269_v32, false, null],
@@ -392,6 +407,7 @@ function renderBacktest(bt) {
 
 function render(data) {
   lastData = data;
+  lastFetchFailed = false;
   const ref = data.reference_allocation || {};
   const hs = data.sleeves?.hs300 || {};
   const div = data.sleeves?.h30269 || {};
@@ -402,8 +418,10 @@ function render(data) {
   if ($("#topTotalEq")) $("#topTotalEq").textContent = `${pct((ref.total_equity ?? 0) * 100)} / 现 ${pct((ref.cash_target ?? 0) * 100)}`;
   if ($("#topHsBudget")) $("#topHsBudget").textContent = `${pct((ref.eff_hs300_budget ?? 0.5) * 100)}（上限 65%）`;
   if ($("#topDivBudget")) $("#topDivBudget").textContent = `${pct((ref.eff_h30269_budget ?? 0.5) * 100)}（上限 70%）`;
-  $("#regimeMeta").textContent = `双引擎同步于 ${(data.generated_at || "").replace("T", " ")}`;
+  $("#regimeMeta").textContent = data.backtest?.strategy_versions
+    ? `研究模型 ${data.backtest.strategy_versions.hs300} / ${data.backtest.strategy_versions.h30269}` : "历史研究配比";
 
+  $("#hsEngineHeading").textContent = `沪深300 · ${hs.model_version || "等待行情"}`;
   $("#hsMetricPe").textContent = `${num(hs.price, 1)} / ${pct(hs.pe_percentile)}`;
   $("#hsMetricTarget").textContent = hs.agreed ? pct(hs.consensus_exposure * 100) : "分歧（HOLD）";
   $("#hsMetricErp").textContent = `${pct(hs.erp, 2)} / ${pct(hs.erp_percentile)}`;
@@ -414,6 +432,7 @@ function render(data) {
     ? `基准日 ${hs.as_of || "--"} ${hs.time || ""} · ${hs.reason || "历史基准已通过校验"}。`
     : `数据暂不可用：${hs.reason || "请稍后刷新"}。`;
 
+  $("#divEngineHeading").textContent = `红利低波 · ${div.model_version || "等待行情"}`;
   $("#divMetricSpread").textContent = `${signedPct(div.beta_adjusted_spread_pct, 2)}（${div.relative_zone || "--"}）`;
   $("#divMetricDecision").textContent = div.decision || "--";
   $("#divMetricVal").textContent = `${pct(div.pe_percentile)} / ${div.bond_support || "--"}`;
@@ -445,7 +464,9 @@ async function load(force = false) {
     if (!resp.ok || !body.ok) throw new Error(body.error || `HTTP ${resp.status}`);
     render(body.data);
   } catch (err) {
+    lastFetchFailed = true;
     showError(`双资产组合数据加载失败：${err.message}`);
+    renderCalculator();
   } finally {
     busy = false;
     $("#refreshButton").disabled = false;
@@ -463,33 +484,32 @@ $$("[data-input-mode]").forEach((btn) => {
     if (targetMode === "percent") {
       const r = resolveInputs();
       if (r.hsPct && r.divPct && Number(r.hsPct) >= 0) {
-        $("#pfHsInput").value = Number(r.hsPct).toFixed(1);
-        $("#pfDivInput").value = Number(r.divPct).toFixed(1);
+        $("#pfHsInput").value = r.hsPct;
+        $("#pfDivInput").value = r.divPct;
+        $("#pfDivTacPctInput").value = r.divTacticalPctText;
         if (r.budget) $("#pfBudgetInput").value = r.budget;
       }
     } else {
       const cap = Number($("#pfBudgetInput").value);
-      const hp = Number($("#pfHsInput").value);
-      const dp = Number($("#pfDivInput").value);
-      if (cap > 0 && Number.isFinite(hp) && Number.isFinite(dp) && hp + dp <= 100) {
+      const hp = $("#pfHsInput").valueAsNumber;
+      const dp = $("#pfDivInput").valueAsNumber;
+      if (cap > 0 && Number.isFinite(hp) && Number.isFinite(dp) && hp >= 0 && dp >= 0 && hp + dp <= 100 + 1e-6) {
         $("#pfHsAmtInput").value = String(Math.round((cap * hp) / 100));
         $("#pfDivAmtInput").value = String(Math.round((cap * dp) / 100));
         $("#pfCashAmtInput").value = String(Math.max(0, Math.round((cap * (100 - hp - dp)) / 100)));
+        const tac = $("#pfDivTacPctInput").value;
+        $("#pfDivTacAmtInput").value = tac === "" ? "" : String(Math.round((cap * Number(tac)) / 100));
       }
+    }
+    for (const [id, key] of positionFields) {
+      try { localStorage.setItem(key, $(`#${id}`).value); } catch {}
     }
     applyInputMode(targetMode);
     renderCalculator();
   });
 });
 
-for (const [id, key] of [
-  ["pfHsInput", "portfolio.hs300"],
-  ["pfDivInput", "portfolio.h30269"],
-  ["pfBudgetInput", "portfolio.budget"],
-  ["pfHsAmtInput", "portfolio.hs300Amt"],
-  ["pfDivAmtInput", "portfolio.h30269Amt"],
-  ["pfCashAmtInput", "portfolio.cashAmt"],
-]) {
+for (const [id, key] of positionFields) {
   $(`#${id}`).addEventListener("input", () => {
     try { localStorage.setItem(key, $(`#${id}`).value); } catch {}
     renderCalculator();
@@ -506,7 +526,11 @@ $$(".pf-preset-btn").forEach((btn) => {
     $("#pfHsInput").value = hP;
     $("#pfDivInput").value = dP;
     $("#pfBudgetInput").value = bP;
+    $("#pfDivTacAmtInput").value = "";
+    $("#pfDivTacPctInput").value = "";
     try {
+      localStorage.removeItem("portfolio.h30269TacticalAmt");
+      localStorage.removeItem("portfolio.h30269TacticalPct");
       localStorage.setItem("portfolio.hs300Amt", hA);
       localStorage.setItem("portfolio.h30269Amt", dA);
       localStorage.setItem("portfolio.cashAmt", cA);
@@ -520,4 +544,5 @@ $$(".pf-preset-btn").forEach((btn) => {
 
 applyInputMode(inputMode);
 load(false);
+setInterval(renderCalculator, 30000);
 if (window.lucide) lucide.createIcons();

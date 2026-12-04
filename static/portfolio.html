@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="color-scheme" content="light">
-  <title>双资产总资金池 · 组合配置台 v1.0</title>
+  <title>沪深300与红利低波组合</title>
   <link rel="stylesheet" href="/static/app.css">
   <link rel="stylesheet" href="/static/portfolio.css">
 </head>
@@ -16,7 +16,7 @@
           <span class="brand-mark" aria-hidden="true"><i data-lucide="compass"></i></span>
           <div class="brand-copy">
             <strong>H30269 &amp; HS300</strong>
-            <span>双资产总资金池 · 配置台 v1.0</span>
+            <span>双资产总资金池</span>
           </div>
         </div>
 
@@ -115,6 +115,13 @@
                 <span class="unit">元</span>
               </div>
             </label>
+            <label class="input-well">
+              <span><strong>其中红利战术仓</strong><em>已计入红利市值，减仓时填写</em></span>
+              <div class="field-row">
+                <input id="pfDivTacAmtInput" type="number" min="0" step="any" placeholder="可留空" inputmode="decimal">
+                <span class="unit">元</span>
+              </div>
+            </label>
           </div>
 
           <div id="percentInputs" class="input-grid cols-3 pf-inputs" hidden>
@@ -137,6 +144,13 @@
               <div class="field-row">
                 <input id="pfBudgetInput" type="number" min="1" step="any" placeholder="200000" inputmode="decimal">
                 <span class="unit">元</span>
+              </div>
+            </label>
+            <label class="input-well">
+              <span><strong>其中红利战术仓</strong><em>占总池，减仓时填写</em></span>
+              <div class="field-row">
+                <input id="pfDivTacPctInput" type="number" min="0" step="any" placeholder="可留空" inputmode="decimal">
+                <span class="unit">%</span>
               </div>
             </label>
           </div>
@@ -211,7 +225,7 @@
           <div class="pf-engine-header">
             <div>
               <span class="eyebrow">宽基进攻引擎 · 基础预算 50% · 硬上限 65%</span>
-              <h2>01 · 沪深300（v2.5）</h2>
+              <h2 id="hsEngineHeading">沪深300</h2>
             </div>
             <a class="pf-engine-link" href="/hs300">查看 K线与窗口 →</a>
           </div>
@@ -232,7 +246,7 @@
           <div class="pf-engine-header">
             <div>
               <span class="eyebrow">价值压舱引擎 · 基础预算 50% · 硬上限 70%</span>
-              <h2>02 · 红利低波（V3.2）</h2>
+              <h2 id="divEngineHeading">红利低波</h2>
             </div>
             <a class="pf-engine-link" href="/">查看 K线与执行链 →</a>
           </div>
@@ -254,8 +268,8 @@
       <section class="card">
         <div class="card-head">
           <div>
-            <span class="eyebrow">历史成绩单 · 用来验证“合池”是否优于“分池”，平时看盘无需盯这张表</span>
-            <h2>为什么合并总资金池更有效？（8.8年同口径实证）</h2>
+            <span class="eyebrow">冻结历史数据 · 研究配比</span>
+            <h2>历史组合研究</h2>
           </div>
           <small id="regimeMeta" style="color:var(--muted);font-size:12px">--</small>
         </div>

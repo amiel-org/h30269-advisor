@@ -15,7 +15,7 @@ from model import (Account, Config, Series, build_signals, erp_gate_with_hystere
                    interval_returns, ladder_exposure, ladder_with_hysteresis,
                    metrics, percentile_of_history, quantize_down, run_backtest,
                    target_exposure)
-from model import HOLD, window_targets
+from model import HOLD, window_targets, repair_target, window_exposures
 
 CFG = Config.load()
 
@@ -205,6 +205,91 @@ class TestExecution(unittest.TestCase):
         curve = [("20200101", 1.0), ("20200102", 1.5), ("20200103", 1.2)]
         m = metrics(curve)
         self.assertAlmostEqual(m["max_drawdown_pct"], (1.2 / 1.5 - 1) * 100, places=4)
+
+
+class TestReentryRepair(unittest.TestCase):
+    """The locked-flat defect: HOLD froze the position even below every window."""
+
+    DATES = ["20260105", "20260106", "20260107", "20260108", "20260109", "20260112",
+             "20260113", "20260114", "20260115", "20260116", "20260119", "20260120"]
+
+    def series(self, n=12, tr=None):
+        return Series(dates=self.DATES[:n], tr=tr or [1.0] * n,
+                      pe=[10.0] * n, spread=[5.0] * n)
+
+    def details(self, exposures, n=12):
+        row = {"windows": {name: {"exposure": v}
+                           for name, v in zip(CFG.window_names, exposures)}}
+        return [row] * n
+
+    def test_repair_lifts_a_locked_flat_account(self):
+        s = self.series()
+        run = run_backtest(s, CFG, signals=[HOLD] * 12, lag=0,
+                           details=self.details((0.125, 0.375, 0.625)))
+        self.assertGreater(len(run.steps), 0)
+        self.assertEqual(run.steps[0].kind, "buy")
+        self.assertAlmostEqual(run.steps[0].target, 0.125)
+        self.assertGreater(run.repair_days, 0)
+        self.assertGreater(run.locked_days, 0)
+
+    def test_repair_waits_for_min_closes(self):
+        s = self.series(n=5)                      # only 4 flat closes are observable
+        run = run_backtest(s, CFG, signals=[HOLD] * 5, lag=0,
+                           details=self.details((0.125, 0.375, 0.625), n=5))
+        self.assertEqual(len(run.steps), 0)
+        self.assertEqual(run.repair_days, 0)
+
+    def test_repair_needs_every_window_to_want_exposure(self):
+        s = self.series()
+        run = run_backtest(s, CFG, signals=[HOLD] * 12, lag=0,
+                           details=self.details((0.0, 0.375, 0.625)))
+        self.assertEqual(len(run.steps), 0)
+
+    def test_repair_never_overrides_a_real_consensus(self):
+        s = self.series()
+        run = run_backtest(s, CFG, signals=[0.375] * 12, lag=0,
+                           details=self.details((0.125, 0.375, 0.625)))
+        self.assertEqual(run.repair_days, 0)
+        self.assertTrue(all(st.target == 0.375 for st in run.steps))
+
+    def test_repair_can_be_switched_off_but_still_reports_the_defect(self):
+        raw = copy.deepcopy(CFG.raw)
+        raw["allocation"]["reentry_repair"]["enabled"] = False
+        off = Config(raw)
+        s = self.series()
+        run = run_backtest(s, off, signals=[HOLD] * 12, lag=0,
+                           details=self.details((0.125, 0.375, 0.625)))
+        self.assertEqual(len(run.steps), 0)
+        self.assertGreater(run.locked_days, 0)
+
+    def test_repair_target_pure_function(self):
+        self.assertIsNone(repair_target(None, 0.0, 99, CFG))
+        self.assertIsNone(repair_target([0.125, 0.375, 0.625], 0.3, 99, CFG))
+        self.assertIsNone(repair_target([0.0, 0.375, 0.625], 0.0, 99, CFG))
+        self.assertIsNone(repair_target([0.125, 0.375, 0.625], 0.0, 1, CFG))
+        self.assertAlmostEqual(repair_target([0.125, 0.375, 0.625], 0.0, 5, CFG), 0.125)
+        self.assertIsNone(window_exposures(None, CFG.window_names))
+        self.assertIsNone(window_exposures({"windows": {"full": {"exposure": None}}}, ["full"]))
+
+
+class TestCleanExtremes(unittest.TestCase):
+    """A 5% deadband used to leave an uncleanable stub below the grid."""
+
+    DATES = ["20260105", "20260106", "20260107", "20260108", "20260109", "20260112",
+             "20260113", "20260114", "20260115", "20260116", "20260119", "20260120"]
+
+    def test_stub_is_cleared_when_the_target_is_zero(self):
+        tr = [1.0, 1.0, 1.0, 1.0, 1.3, 1.3, 1.3, 1.3, 1.3, 1.3, 1.3, 1.3]
+        s = Series(dates=self.DATES, tr=tr, pe=[10.0] * 12, spread=[5.0] * 12)
+        signals = [0.125] * 4 + [0.0] * 8
+        run = run_backtest(s, CFG, signals=signals, lag=0, details=[None] * 12)
+        self.assertAlmostEqual(run.exposures[-1], 0.0, places=9)
+        self.assertTrue(any(abs(st.weight_after) < 1e-9 for st in run.steps))
+
+    def test_deadband_still_protects_non_extreme_targets(self):
+        s = Series(dates=self.DATES, tr=[1.0] * 12, pe=[10.0] * 12, spread=[5.0] * 12)
+        run = run_backtest(s, CFG, signals=[0.125] * 12, lag=0, details=[None] * 12)
+        self.assertEqual(len(run.steps), 1)
 
 
 class TestEndToEnd(unittest.TestCase):

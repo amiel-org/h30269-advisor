@@ -2,29 +2,45 @@
 import backtestReport from "../../portfolio/reports/results.json" with { type: "json" };
 import { PORTFOLIO_CONFIG, classifyRegime, computePortfolioTargets } from "./portfolio-model.js";
 
-export const PORTFOLIO_SERVICE_VERSION = "v1.0.0";
+export const PORTFOLIO_SERVICE_VERSION = "v1.1.1";
 
 function safeNum(value, fallback = null) {
+  if (value === null || value === undefined || value === "") return fallback;
   const n = Number(value);
   return Number.isFinite(n) ? n : fallback;
 }
 
 export function assemblePortfolioDashboard(hs300Data, h30269Payload, now = new Date()) {
-  const hsAnalysis = hs300Data?.analysis || {};
+  const liveAnalysis = hs300Data?.analysis;
+  const useLive = liveAnalysis?.quality?.available === true && liveAnalysis.quality.can_decide === true;
+  const officialReady = hs300Data?.quality?.actionable === true && !hs300Data.source_warning && !hs300Data.refresh_error;
+  const hsAnalysis = (useLive || !officialReady) ? liveAnalysis || {} : {};
   const hsConsensus = hsAnalysis.consensus || hs300Data?.consensus || {};
   const hsWindows = hsAnalysis.windows || hs300Data?.windows || {};
   const hsAgreed = Boolean(hsConsensus.agreed && Number.isFinite(hsConsensus.exposure));
   const hsBacktestLastExp = safeNum(hs300Data?.chart?.exposure?.at(-1), 0.375);
-  const hsRefExposure = hsAgreed ? hsConsensus.exposure : hsBacktestLastExp;
+  const hsFloor = safeNum(hsConsensus.min_exposure ?? hsWindows?.full?.exposure, null);
+  const hsCeil = safeNum(hsConsensus.max_exposure ?? hsWindows?.full?.exposure, null);
+  // Reference source: a real consensus target when the windows agree, otherwise
+  // the most conservative window.  Falling back to the backtest path's last
+  // exposure used to propagate a locked-flat 0% straight into the pool.
+  const hsRefExposure = hsAgreed
+    ? hsConsensus.exposure
+    : (Number.isFinite(hsFloor) ? hsFloor : hsBacktestLastExp);
+  const hsRefSource = hsAgreed ? "consensus"
+    : (Number.isFinite(hsFloor) ? "conservative_floor" : "model_path");
+  const hsModelPathExposure = hsBacktestLastExp;
+  const hsBelowFloor = Number.isFinite(hsFloor) && hsModelPathExposure < hsFloor - 0.05;
   const hsPePct = safeNum(hsWindows.full?.pe_percentile ?? hsAnalysis.pe_percentile ?? hs300Data?.pe_percentile, null);
   const hsErpPct = safeNum(hsWindows.full?.erp_percentile ?? hsAnalysis.erp_percentile ?? hs300Data?.erp_percentile, null);
-  const hsAvailable = Boolean(hsAnalysis.quality?.available ?? hs300Data?.quality?.analysis_available);
-  const hsCanDecide = Boolean(hsAnalysis.quality?.can_decide || hs300Data?.quality?.actionable);
+  const hsAvailable = hsAnalysis.quality?.available === true || hs300Data?.quality?.analysis_available === true || officialReady;
+  const hsCanDecide = useLive || officialReady;
+  const hsRepair = officialReady && hs300Data?.consensus?.agreed === false ? hs300Data.reentry_repair : null;
 
   const hResult = h30269Payload?.result || h30269Payload || {};
   const hMetrics = hResult.metrics || {};
   const hEval = hResult.evaluation || {};
-  const hQuality = hResult.quality || { blockers: [], warnings: [], confidence: "中" };
+  const hQuality = hResult.quality || { blockers: ["红利低波数据待核验"], confidence: "低" };
   const hCode = String(hEval.action_code || "hold");
   const hPePct = safeNum(hMetrics.pe_percentile, null);
   const hAdjSpread = safeNum(hMetrics.beta_adjusted_spread_pct ?? hMetrics.relative_spread_pct, null);
@@ -35,13 +51,17 @@ export function assemblePortfolioDashboard(hs300Data, h30269Payload, now = new D
   );
   const hBlocked = Boolean(hQuality.blockers?.length);
 
-  // Reference standalone exposure for H30269 when no user position is entered yet:
-  // core baseline 50%, or 70% when in buy zone and not PE-blocked, or 45% when overheated/reducing.
-  let hRefExposure = 0.60;
-  if (hCode.startsWith("buy_")) hRefExposure = 0.75;
-  else if (hCode === "reduce_core_review") hRefExposure = 0.45;
-  else if (hCode.startsWith("reduce_tactical_") || hCode === "reduce_ready") hRefExposure = 0.50;
-  else if (hCode === "valuation_high_watch" || hCode === "pause_add") hRefExposure = 0.55;
+  // Reference standalone exposure for H30269 when no user position is entered yet.
+  // Derived from the configured core floor / tactical cap instead of magic
+  // numbers, and always published together with the full band below.
+  const hBand = PORTFOLIO_CONFIG.reference_bands.h30269;
+  const fill = hBand.tactical_fill;
+  let tacticalFill = fill.hold;
+  if (hCode.startsWith("buy_")) tacticalFill = fill.buy;
+  else if (hCode === "reduce_core_review") tacticalFill = fill.core_review;
+  else if (hCode.startsWith("reduce_tactical_") || hCode === "reduce_ready") tacticalFill = fill.reduce;
+  else if (hCode === "valuation_high_watch" || hCode === "pause_add" || hCode.startsWith("overheat")) tacticalFill = fill.pause;
+  const hRefExposure = Math.min(hBand.heavy_line, hBand.core_floor + hBand.tactical_cap * tacticalFill);
 
   const modelTargets = computePortfolioTargets(
     hsRefExposure,
@@ -63,8 +83,16 @@ export function assemblePortfolioDashboard(hs300Data, h30269Payload, now = new D
     reference_allocation: {
       ...modelTargets,
       hs300_ref_standalone: hsRefExposure,
+      hs300_ref_source: hsRefSource,
+      hs300_band: [hsFloor, hsCeil],
+      hs300_model_path_exposure: hsModelPathExposure,
+      hs300_model_path_below_floor: hsBelowFloor,
       h30269_ref_standalone: hRefExposure,
-      note: "此为模型参考配比（沪深300取共识目标或最近收盘基准仓位，红利低波取规则参考仓位）；填入你的真实持仓后将按总资金池精确测算调仓动作。",
+      h30269_band: [hBand.core_floor, hBand.heavy_line],
+      h30269_core_band: [hBand.core_floor, hBand.core_cap],
+      h30269_tactical_cap: hBand.tactical_cap,
+      note: "此为模型参考配比（沪深300取共识目标；分歧时取最保守窗口下沿。红利低波取核心仓下限+战术仓按信号填充）。"
+        + "单点参考值只是区间内的一个位置，请以区间和你的真实持仓为准；填入真实持仓后将按总资金池精确测算调仓动作。",
     },
     sleeves: {
       hs300: {
@@ -83,6 +111,7 @@ export function assemblePortfolioDashboard(hs300Data, h30269Payload, now = new D
         window_max: safeNum(hsConsensus.max_exposure, null),
         windows: hsWindows,
         execution: hs300Data?.execution || {},
+        reentry_repair: hsRepair,
         available: hsAvailable,
         can_decide: hsCanDecide,
         quote_status: hsAnalysis.quote_quality?.status || "settled",
@@ -117,9 +146,9 @@ export function assemblePortfolioDashboard(hs300Data, h30269Payload, now = new D
     backtest: backtestReport,
     disclosures: [
       "双资产总池以家庭权益类专用总资金池（沪深300 + 红利低波 + 权益预留现金）为 100% 分母，不含日常应急现金或债基。",
-      "基础预算按 50% 沪深300 / 50% 红利低波划分；当一侧闲置时，按 50% 补位系数与平滑 PE 估值衰减向另一侧释放额度（沪深300上限 65%，红利低波上限 70%，总权益硬封顶 90%，保留至少 10% 现金缓冲）。",
+      "基础预算按 50% 沪深300 / 50% 红利低波划分；当一侧闲置时，按 50% 补位系数与平滑 PE 估值衰减向另一侧释放额度（沪深300上限 65%，红利低波上限 70%，新增买入须保留至少 10% 现金）。",
       "防误杀保护：若某侧仅因估值温和抬升导致补位系数收窄、但该侧主策略并未触发卖出且总仓未超上限，则维持现有持仓，避免无谓摩擦换手。",
-      "回测样本期为 2017-12-29 至 2026-10-13（双策略共同历史区间），采用收盘出信号、次日收盘成交，含年化 0.20% ETF 费率、年化 1.80% 现金收益与单边 5bp 佣金。历史表现不保证未来收益。",
+      "下方历史研究采用两条独立模拟仓位生成组合目标。上方调仓清单按实际仓位和已确认信号计算。",
     ],
   };
 }

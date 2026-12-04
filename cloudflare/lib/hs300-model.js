@@ -144,6 +144,46 @@ export function windowTargets(peHist, erpHist, peNow, erpNow, cfg = DEFAULT_CONF
   };
 }
 
+export function windowNames(cfg = DEFAULT_CONFIG) {
+  return cfg.indicators.percentile_windows.map((w) => String(w.name));
+}
+
+export function windowExposures(detail, names) {
+  if (!detail || !detail.windows) return null;
+  const values = [];
+  for (const name of names) {
+    const exposure = detail.windows[name]?.exposure;
+    if (exposure === null || exposure === undefined) return null;
+    values.push(Number(exposure));
+  }
+  return values.length ? values : null;
+}
+
+export function repairConfig(cfg = DEFAULT_CONFIG) {
+  const rr = cfg.allocation.reentry_repair || {};
+  return {
+    enabled: Boolean(rr.enabled),
+    minCloses: Number(rr.min_closes || 1),
+    target: String(rr.target || "min_window"),
+    flatThreshold: Number(rr.flat_threshold || cfg.execution.deadband),
+  };
+}
+
+export function repairTarget(weights, currentWeight, lockedCloses, cfg = DEFAULT_CONFIG) {
+  const rr = repairConfig(cfg);
+  if (!rr.enabled || !weights || !weights.length) return null;
+  const floor = Math.min(...weights);
+  if (floor <= 0) return null;
+  if (currentWeight > rr.flatThreshold + 1e-12) return null;
+  if (lockedCloses < rr.minCloses) return null;
+  if (rr.target === "median_window") {
+    const ordered = [...weights].sort((a, b) => a - b);
+    const mid = Math.floor(ordered.length / 2);
+    return ordered.length % 2 ? ordered[mid] : (ordered[mid - 1] + ordered[mid]) / 2;
+  }
+  return floor;
+}
+
 // --------------------------------------------------------------------------- //
 // signal series
 // --------------------------------------------------------------------------- //
@@ -235,12 +275,18 @@ export function intervalReturns(trPrev, trCurr, calDays, cfg = DEFAULT_CONFIG) {
 // --------------------------------------------------------------------------- //
 // execution state machine
 // --------------------------------------------------------------------------- //
-export function runBacktest(series, cfg = DEFAULT_CONFIG, signals = null, lag = 1) {
+export function runBacktest(series, cfg = DEFAULT_CONFIG, signals = null, lag = 1, details = null) {
+  // Per-window exposures are always needed: the locked-flat counter is a
+  // diagnostic of the defect and must be reported even when the repair is off.
+  const det = details || buildSignalDetail(series, cfg);
   const sig = signals || buildSignals(series, cfg);
+  const names = windowNames(cfg);
+  const rr = repairConfig(cfg);
+  const cleanExtremes = cfg.execution.clean_extremes !== false;
   const n = series.dates.length;
   let first = -1;
   for (let i = 0; i < n; i += 1) if (sig[i] !== null) { first = i; break; }
-  const empty = { curve: [], steps: [], exposures: [], turnover: 0, blockedDays: 0 };
+  const empty = { curve: [], steps: [], exposures: [], turnover: 0, blockedDays: 0, lockedDays: 0, repairDays: 0 };
   if (first < 0 || first + 1 >= n) return empty;
 
   const acct = { equity: 0, cash: 1 };
@@ -249,6 +295,9 @@ export function runBacktest(series, cfg = DEFAULT_CONFIG, signals = null, lag = 
   const steps = [];
   let turnover = 0;
   let blockedDays = 0;
+  let lockedDays = 0;
+  let repairDays = 0;
+  let lockedCloses = 0;
   let prevTarget = null;
   let streak = 0;
 
@@ -263,6 +312,21 @@ export function runBacktest(series, cfg = DEFAULT_CONFIG, signals = null, lag = 
     const src = i - lag;
     let desired = src >= first ? sig[src] : null;
     if (desired === HOLD) desired = null;
+
+    // (2b) locked-flat repair: HOLD freezes the position even when the account
+    //      sits below every window's target.
+    const weights = det && src >= first ? windowExposures(det[src], names) : null;
+    if (weights && accountWeight(acct) <= rr.flatThreshold + 1e-12 && Math.min(...weights) > 0) {
+      lockedCloses += 1;
+      lockedDays += 1;
+    } else {
+      lockedCloses = 0;
+    }
+    if (desired === null || desired === undefined) {
+      const repaired = repairTarget(weights, accountWeight(acct), lockedCloses, cfg);
+      if (repaired !== null) { desired = repaired; repairDays += 1; }
+    }
+
     if (desired === null || desired === undefined) {
       prevTarget = null; streak = 0;
     } else if (desired === prevTarget) {
@@ -275,11 +339,19 @@ export function runBacktest(series, cfg = DEFAULT_CONFIG, signals = null, lag = 
     if (prevTarget !== null) {
       const gap = prevTarget - accountWeight(acct);
       const needed = gap < 0 ? cfg.execution.sell_confirm_closes : cfg.execution.buy_confirm_closes;
-      if (streak >= needed && Math.abs(gap) > cfg.execution.deadband + 1e-9) {
+      const extreme = cleanExtremes && (prevTarget === 0 || prevTarget === 1);
+      const allowed = Math.abs(gap) > cfg.execution.deadband + 1e-9 || (extreme && Math.abs(gap) > 1e-9);
+      if (streak >= needed && allowed) {
         const navBefore = acct.equity + acct.cash;
         const wBefore = accountWeight(acct);
-        const move = gap > 0 ? cfg.execution.step_size : -cfg.execution.step_size;
-        let intend = wBefore + (Math.abs(gap) > cfg.execution.step_size ? move : gap);
+        let intend;
+        if (extreme && Math.abs(gap) <= cfg.execution.step_size + 1e-9) {
+          // land exactly on the extreme instead of leaving an uncleanable stub
+          intend = prevTarget;
+        } else {
+          const move = gap > 0 ? cfg.execution.step_size : -cfg.execution.step_size;
+          intend = wBefore + (Math.abs(gap) > cfg.execution.step_size ? move : gap);
+        }
         intend = Math.min(1, Math.max(0, intend));
         const { tradedFraction } = rebalanceTo(acct, intend, cfg.execution.fee_one_way);
         turnover += tradedFraction;
@@ -297,7 +369,7 @@ export function runBacktest(series, cfg = DEFAULT_CONFIG, signals = null, lag = 
     exposures.push(accountWeight(acct));
     curve.push([series.dates[i], acct.equity + acct.cash]);
   }
-  return { curve, steps, exposures, turnover, blockedDays };
+  return { curve, steps, exposures, turnover, blockedDays, lockedDays, repairDays };
 }
 
 // --------------------------------------------------------------------------- //

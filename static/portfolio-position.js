@@ -1,5 +1,5 @@
-// Pure browser + Node shared position calculator for the unified family equity pool
-// (HS300 v2.5 + H30269 V3.2 + Cash buffer = 100% of total equity pool).
+// Pure browser + Node shared position calculator for the unified family equity pool.
+import { hs300CloseMatches, hs300ReentryTarget } from "./hs300-position.js";
 
 function clamp(value, lo, hi) {
   return Math.max(lo, Math.min(hi, value));
@@ -9,7 +9,7 @@ function cleanZero(value) {
   return Math.abs(value) < 1e-9 ? 0 : value;
 }
 
-export function calculatePortfolioPosition(data, hs300PctText, h30269PctText, budgetText = "") {
+export function calculatePortfolioPosition(data, hs300PctText, h30269PctText, budgetText = "", { divTacticalPctText = "" } = {}) {
   const hsRaw = String(hs300PctText ?? "").trim();
   const divRaw = String(h30269PctText ?? "").trim();
   if (!hsRaw || !divRaw) {
@@ -22,6 +22,11 @@ export function calculatePortfolioPosition(data, hs300PctText, h30269PctText, bu
   }
   if (hsPct + divPct > 100 + 1e-6) {
     return { valid: false, reason: `两项持仓之和（${(hsPct + divPct).toFixed(1)}%）不能超过 100%，请以同一权益总资金池为分母。` };
+  }
+  const tacticalRaw = String(divTacticalPctText ?? "").trim();
+  const divTacticalPct = tacticalRaw === "" ? null : Number(tacticalRaw);
+  if (divTacticalPct !== null && (!Number.isFinite(divTacticalPct) || divTacticalPct < 0 || divTacticalPct > divPct + 1e-6)) {
+    return { valid: false, reason: "红利战术仓需介于 0 和红利总持仓之间，并使用同一资金池口径。" };
   }
   const budgetRaw = String(budgetText ?? "").trim();
   const capital = budgetRaw ? Number(budgetRaw) : null;
@@ -54,7 +59,7 @@ export function calculatePortfolioPosition(data, hs300PctText, h30269PctText, bu
   const baseDiv = cfg.base_weights.h30269;
   const maxHs = cfg.max_sleeve_weights.hs300;
   const maxDiv = cfg.max_sleeve_weights.h30269;
-  const maxTotal = cfg.max_total_equity;
+  const maxTotal = Math.min(cfg.max_total_equity, 1 - cfg.min_cash_buffer);
   const spillover = cfg.spillover_ratio;
   const vt = cfg.valuation_taper;
   const deadband = cfg.rebalance.deadband;
@@ -68,160 +73,131 @@ export function calculatePortfolioPosition(data, hs300PctText, h30269PctText, bu
   const hsStandalone = hs.agreed && Number.isFinite(hs.consensus_exposure)
     ? hs.consensus_exposure
     : clamp(curHs / Math.max(1e-9, baseHs), 0, 1);
-  const divStandalone = clamp(curDiv / Math.max(1e-9, baseDiv), 0, 1);
   const idleHs = Math.max(0, baseHs - curHs);
   const idleDiv = Math.max(0, baseDiv - curDiv);
 
-  const divFactor = (div.overheat || div.blocked || (Number.isFinite(div.beta_adjusted_spread_pct) && div.beta_adjusted_spread_pct >= vt.h30269_overheat_spread_pct))
+  const divFactor = (div.overheat || div.blocked !== false || (Number.isFinite(div.beta_adjusted_spread_pct) && div.beta_adjusted_spread_pct >= vt.h30269_overheat_spread_pct))
     ? 0
     : !Number.isFinite(div.pe_percentile)
-      ? 0.5
+      ? 0
       : clamp((vt.h30269_pe_zero_pct - div.pe_percentile) / Math.max(1e-9, vt.h30269_pe_zero_pct - vt.h30269_pe_full_pct), 0, 1);
 
   const hsFactor = (!hs.available || hsStandalone < vt.hs300_min_standalone_exposure - 1e-12)
     ? 0
     : !Number.isFinite(hs.pe_percentile)
-      ? 0.5
+      ? 0
       : clamp((vt.hs300_pe_zero_pct - hs.pe_percentile) / Math.max(1e-9, vt.hs300_pe_zero_pct - vt.hs300_pe_full_pct), 0, 1);
 
   const effHsBudget = Math.min(maxHs, baseHs + spillover * hsFactor * idleDiv);
   const effDivBudget = Math.min(maxDiv, baseDiv + spillover * divFactor * idleHs);
 
-  // ---- 1. HS300 sleeve decision in total pool ----
+  // A proposed order must pass its own signal and data checks before it can fund another order.
+  const reasons = [];
   let targetHs = curHs;
   let moveHs = 0;
   let hsReason = "";
-  let hsCanAct = false;
-  let hsBandWarning = null;
-
+  const hsExecution = hs.execution || {};
+  const reentry = hs.available && hs.agreed === false && effHsBudget > 0
+    ? hs300ReentryTarget(hs.reentry_repair, curHs / effHsBudget, hs.windows) : null;
   if (!hs.available) {
-    hsReason = "沪深300行情基准暂不可用，维持现仓。";
+    hsReason = "沪深300行情基准暂不可用，暂缓操作。";
   } else if (hs.agreed && Number.isFinite(hs.consensus_exposure)) {
     targetHs = Math.min(maxHs, effHsBudget * hs.consensus_exposure);
-    const gapHs = targetHs - curHs;
-    if (Math.abs(gapHs) <= deadband + 1e-9) {
-      moveHs = 0;
-      hsReason = `沪深300三窗口一致（目标占总池 ${(targetHs * 100).toFixed(1)}%），与现仓差在 5.0% 死区内，维持不动。`;
+    const gap = targetHs - curHs;
+    const extreme = hsExecution.clean_extremes === true && [0, 1].includes(hs.consensus_exposure);
+    const directionConfirmed = gap > 0 ? hsExecution.buy_confirmed === true : hsExecution.sell_confirmed === true;
+    if (Math.abs(gap) <= deadband + 1e-9 && !extreme) {
+      hsReason = `沪深300目标占总池 ${(targetHs * 100).toFixed(1)}%，与现仓差在死区内。`;
+    } else if (Math.abs(gap) < 1e-9) {
+      hsReason = "沪深300现仓已达目标。";
+    } else if (hs.can_decide !== true || !directionConfirmed || !hs300CloseMatches(hsExecution, hs.consensus_exposure)) {
+      hsReason = `沪深300参考目标 ${(targetHs * 100).toFixed(1)}%，等待对应目标的收盘确认及有效数据。`;
     } else {
-      const dir = gapHs > 0 ? "buy" : "sell";
-      const ex = hs.execution || {};
-      const confirmed = dir === "buy" ? ex.buy_confirmed !== false : ex.sell_confirmed !== false;
-      moveHs = Math.sign(gapHs) * Math.min(Math.abs(gapHs), maxStep);
-      hsCanAct = Boolean(hs.can_decide && confirmed);
-      hsReason = hsCanAct
-        ? `沪深300三窗口一致（单策略 ${(hs.consensus_exposure * 100).toFixed(1)}% × 有效预算 ${(effHsBudget * 100).toFixed(1)}%），本次${moveHs > 0 ? "加仓" : "减仓"} ${(Math.abs(moveHs) * 100).toFixed(1)} 个百分点。`
-        : `沪深300方向${moveHs > 0 ? "偏多" : "偏空"}（试算${moveHs > 0 ? "+" : "-"}${(Math.abs(moveHs) * 100).toFixed(1)} 个百分点），但${!confirmed ? "收盘确认不足" : "当前非可执行盘中/复核窗口"}，仅作预演。`;
+      moveHs = Math.sign(gap) * Math.min(Math.abs(gap), maxStep);
+      hsReason = `沪深300三窗口一致，单策略目标 ${(hs.consensus_exposure * 100).toFixed(1)}%，折合总池目标 ${(targetHs * 100).toFixed(1)}%。`;
     }
+  } else if (reentry !== null && hs.can_decide === true) {
+    targetHs = Math.min(maxHs, effHsBudget * reentry);
+    const step = effHsBudget * (hsExecution.step_size ?? 0.125);
+    moveHs = Math.max(0, Math.min(targetHs - curHs, maxStep, step));
+    hsReason = "三个窗口连续收盘支持持仓，空仓补回一档。";
   } else {
+    hsReason = "沪深300三窗口分歧，维持现仓。";
     if (Number.isFinite(hs.window_max) && curHs > effHsBudget * hs.window_max + deadband + 1e-9) {
-      hsBandWarning = `提示：沪深300三窗口参考上限折合总池最高 ${(effHsBudget * hs.window_max * 100).toFixed(1)}%，当前持仓偏重。`;
-    }
-    if (curHs > maxHs + deadband + 1e-9) {
-      targetHs = maxHs;
-      moveHs = -Math.min(curHs - maxHs, maxStep);
-      hsCanAct = Boolean(hs.can_decide);
-      hsReason = `沪深300现仓超过单资产硬上限 ${(maxHs * 100).toFixed(0)}%，按风控先减 ${(Math.abs(moveHs) * 100).toFixed(1)} 个百分点。`;
-    } else {
-      hsReason = `沪深300三窗口分歧（HOLD），维持现仓不动。${hsBandWarning ? " " + hsBandWarning : ""}`;
+      hsReason += ` 当前持仓高于三窗口参考上限（占总池 ${(effHsBudget * hs.window_max * 100).toFixed(1)}%）。`;
     }
   }
 
-  // ---- 2. H30269 sleeve decision in total pool ----
   let targetDiv = curDiv;
   let moveDiv = 0;
   let divReason = "";
-  let divCanAct = false;
   const hCode = String(div.action_code || "hold");
   const divCapInPool = Math.min(maxDiv, effDivBudget * vt.h30269_heavy_line);
   const divCoreFloorInPool = baseDiv * vt.h30269_core_floor;
-
-  if (div.blocked) {
-    divReason = `红利低波数据受限（${(div.blockers || []).join("；")}），暂停自动调仓。`;
-  } else if (hCode.startsWith("buy_")) {
-    const reqAdd = (Number(div.execution?.pct || 12) / 100) * effDivBudget;
-    targetDiv = Math.min(divCapInPool, curDiv + reqAdd);
-    if (curDiv >= divCapInPool - 1e-9) {
-      moveDiv = 0;
-      divReason = `红利低波触发买入信号，但现仓已达当前有效预算重仓上限（${(divCapInPool * 100).toFixed(1)}%），不追买。`;
+  const tactical = divTacticalPct === null ? null : Math.min(curDiv, divTacticalPct / 100);
+  const requestedDiv = Number(div.execution?.pct) / 100 * effDivBudget;
+  const buyDiv = hCode.startsWith("buy_");
+  const coreReview = hCode === "reduce_core_review";
+  const reduceDiv = coreReview || hCode.startsWith("reduce_tactical_") || hCode === "reduce_ready";
+  if (div.blocked !== false) {
+    divReason = `红利低波数据待核验${div.blockers?.length ? `（${div.blockers.join("，")}）` : ""}，暂缓操作。`;
+  } else if ((buyDiv || reduceDiv) && (div.confirmed !== true || !(requestedDiv > 0))) {
+    divReason = "红利低波动作等待有效确认。";
+  } else if (buyDiv) {
+    const room = Math.max(0, divCapInPool - curDiv);
+    targetDiv = curDiv + Math.min(requestedDiv, room);
+    moveDiv = Math.min(requestedDiv, room, maxStep);
+    divReason = moveDiv >= 0.02 - 1e-9
+      ? `红利低波触发${div.decision}。下单前核对最近一笔成交，同向建议间隔至少 5 个交易日。`
+      : "红利持仓已接近买入上限，本次维持现仓。";
+  } else if (reduceDiv && tactical === null) {
+    divReason = "红利减仓已触发。填写红利持仓中的战术仓市值或比例后，生成减仓金额。";
+  } else if (reduceDiv) {
+    const core = curDiv - tactical;
+    const availableCut = tactical + (coreReview ? Math.max(0, core - divCoreFloorInPool) : 0);
+    moveDiv = -Math.min(requestedDiv, availableCut, maxStep);
+    targetDiv = curDiv + moveDiv;
+    if (moveDiv < 0) {
+      divReason = coreReview
+        ? `核心仓降档复核已确认，先减战术仓，核心仓保护线为总池 ${(divCoreFloorInPool * 100).toFixed(1)}%。`
+        : "战术减仓已确认，减仓金额以填写的战术仓余额为上限。";
+      divReason += " 下单前核对最近一笔成交，同向建议间隔至少 5 个交易日。";
     } else {
-      const addStep = Math.min(reqAdd, divCapInPool - curDiv, maxStep);
-      if (addStep < 0.02 - 1e-9) {
-        moveDiv = 0;
-        divReason = `红利低波距离有效预算上限仅剩 ${(addStep * 100).toFixed(1)} 个百分点，暂不产生碎单。`;
-      } else {
-        moveDiv = addStep;
-        divCanAct = Boolean(div.confirmed);
-        divReason = `红利低波触发${div.decision}（有效预算 ${(effDivBudget * 100).toFixed(1)}%，补位系数 ${(divFactor * 100).toFixed(0)}%），本次加仓 ${(moveDiv * 100).toFixed(1)} 个百分点（建议同向间隔≥5日）。`;
-      }
+      divReason = "可减仓位为 0%，维持现仓。";
     }
-  } else if (hCode === "reduce_core_review") {
-    const reqCut = (Number(div.execution?.pct || 10) / 100) * effDivBudget;
-    const availCut = Math.max(0, curDiv - divCoreFloorInPool);
-    moveDiv = -Math.min(reqCut, availCut, maxStep);
-    targetDiv = curDiv + moveDiv;
-    divCanAct = Boolean(div.confirmed && moveDiv < 0);
-    divReason = moveDiv < 0
-      ? `红利低波触发核心仓降档复核，本次减仓 ${(Math.abs(moveDiv) * 100).toFixed(1)} 个百分点（保留 ${(divCoreFloorInPool * 100).toFixed(1)}% 总池底仓）。`
-      : `红利低波已不高于底仓保护线（${(divCoreFloorInPool * 100).toFixed(1)}%），维持底仓不动。`;
-  } else if (hCode.startsWith("reduce_tactical_") || hCode === "reduce_ready") {
-    const reqCut = (Number(div.execution?.pct || div.execution?.planned_pct || 10) / 100) * effDivBudget;
-    moveDiv = -Math.min(reqCut, curDiv, maxStep);
-    targetDiv = curDiv + moveDiv;
-    divCanAct = Boolean(div.confirmed && moveDiv < 0);
-    divReason = moveDiv < 0
-      ? `红利低波触发${div.decision}，建议按有效预算从红利战术仓减 ${(Math.abs(moveDiv) * 100).toFixed(1)} 个百分点（核心仓不动，不超过实际战术仓余额）。`
-      : "红利低波当前无持仓可减。";
   } else if (hCode === "valuation_high_watch") {
-    divReason = "红利低波 PE 处于高分位区（≥80%），停止补位与追买，现有底仓继续持有吃息（防误杀保护）。";
-  } else if (curDiv > maxDiv + deadband + 1e-9) {
-    targetDiv = maxDiv;
-    moveDiv = -Math.min(curDiv - maxDiv, maxStep);
-    divCanAct = true;
-    divReason = `红利低波现仓超过单资产硬上限 ${(maxDiv * 100).toFixed(0)}%，按风控先减 ${(Math.abs(moveDiv) * 100).toFixed(1)} 个百分点。`;
+    divReason = "红利低波 PE 处于历史高分位，维持现仓观察。";
   } else {
-    divReason = `红利低波当前状态「${div.decision || "持有"}」，维持现有仓位（防误杀保护：估值波动不触发无谓卖出）。`;
+    divReason = `红利低波当前状态「${div.decision || "持有"}」，维持现仓（防误杀保护）。`;
   }
 
-  // ---- 3. Total Equity Hard Cap (90%) & 10% Cash Buffer Enforcement ----
-  let afterHs = curHs + moveHs;
-  let afterDiv = curDiv + moveDiv;
-  let capTrimmed = false;
-
-  if (afterHs + afterDiv > maxTotal + 1e-9) {
-    capTrimmed = true;
-    const excess = afterHs + afterDiv - maxTotal;
-    const posTotal = Math.max(0, moveHs) + Math.max(0, moveDiv);
-    if (posTotal >= excess - 1e-9 && posTotal > 0) {
-      const keepRatio = Math.max(0, (posTotal - excess) / posTotal);
-      if (moveHs > 0) moveHs *= keepRatio;
-      if (moveDiv > 0) moveDiv *= keepRatio;
-      afterHs = curHs + moveHs;
-      afterDiv = curDiv + moveDiv;
-    } else {
-      // Cancel all positive buys first; if still above maxTotal + deadband, trim overweight proportionally
-      if (moveHs > 0) moveHs = 0;
-      if (moveDiv > 0) moveDiv = 0;
-      afterHs = curHs + moveHs;
-      afterDiv = curDiv + moveDiv;
-      if (afterHs + afterDiv > maxTotal + deadband + 1e-9) {
-        const remExcess = Math.min(afterHs + afterDiv - maxTotal, maxStep);
-        const totEq = afterHs + afterDiv;
-        const cutHs = remExcess * (afterHs / totEq);
-        const cutDiv = remExcess * (afterDiv / totEq);
-        moveHs -= cutHs;
-        moveDiv -= cutDiv;
-        afterHs = curHs + moveHs;
-        afterDiv = curDiv + moveDiv;
-      }
-    }
+  // Preserve the reserve on new buys. A drift above a limit is surfaced as a risk review.
+  if (curHs > maxHs + 1e-9 || curDiv > maxDiv + 1e-9) {
+    reasons.push("实仓高于单资产配置上限，请复核持仓风险。");
+  }
+  if (moveDiv > 0 && moveDiv < 0.02 - 1e-9) moveDiv = 0;
+  const cashAfterSells = curCash - Math.min(0, moveHs) - Math.min(0, moveDiv);
+  const buyRoom = Math.max(0, cashAfterSells - (1 - maxTotal));
+  const proposedBuys = Math.max(0, moveHs) + Math.max(0, moveDiv);
+  const capTrimmed = proposedBuys > buyRoom + 1e-9;
+  if (capTrimmed) {
+    const keepRatio = buyRoom / proposedBuys;
+    if (moveHs > 0) moveHs *= keepRatio;
+    if (moveDiv > 0) moveDiv *= keepRatio;
+    if (moveDiv > 0 && moveDiv < 0.02 - 1e-9) moveDiv = 0;
+    reasons.push(`买入额度受现金缓冲线限制（至少保留总池 ${((1 - maxTotal) * 100).toFixed(0)}%）。`);
   }
 
+  let afterHs, afterDiv;
   moveHs = cleanZero(moveHs);
   moveDiv = cleanZero(moveDiv);
   afterHs = clamp(curHs + moveHs, 0, 1);
   afterDiv = clamp(curDiv + moveDiv, 0, 1);
   const afterCash = Math.max(0, 1 - afterHs - afterDiv);
   const netMove = cleanZero(moveHs + moveDiv);
+  if (afterHs + afterDiv > maxTotal + 1e-9) {
+    reasons.push(`调整后总权益仍高于 ${(maxTotal * 100).toFixed(0)}%，请复核风险。`);
+  }
 
   // ---- 4. Cross-sleeve funding flow guidance ----
   let crossFunded = 0;
@@ -234,16 +210,12 @@ export function calculatePortfolioPosition(data, hs300PctText, h30269PctText, bu
     const buyer = moveHs > 0 ? "沪深300" : "红利低波";
     const cashPart = cleanZero(buyAmt - sellAmt);
     const crossMoney = capital === null ? "" : `（约 ${(capital * crossFunded).toLocaleString("zh-CN", { maximumFractionDigits: 0 })} 元）`;
-    fundingText = `跨资产资金对冲：可直接将${seller}减仓回笼的 ${(crossFunded * 100).toFixed(1)}%${crossMoney} 转入${buyer}加仓${cashPart > 0 ? `，差额 ${(cashPart * 100).toFixed(1)}% 由现金池补足` : cashPart < 0 ? `，剩余 ${(Math.abs(cashPart) * 100).toFixed(1)}% 回流现金缓冲池` : ""}。`;
+    fundingText = `先卖出${seller}，确认资金可用后，预计有 ${(crossFunded * 100).toFixed(1)}%${crossMoney} 可用于${buyer}加仓${cashPart > 0 ? `，差额 ${(cashPart * 100).toFixed(1)}% 由现金池补足` : cashPart < 0 ? `，剩余 ${(Math.abs(cashPart) * 100).toFixed(1)}% 回流现金缓冲池` : ""}。`;
   } else if (netMove > 0) {
     fundingText = `资金来源：从权益预留现金池动用 ${(netMove * 100).toFixed(1)}%${capital === null ? "" : `（约 ${(capital * netMove).toLocaleString("zh-CN", { maximumFractionDigits: 0 })} 元）`}，调整后仍保留 ${(afterCash * 100).toFixed(1)}% 现金缓冲。`;
   } else if (netMove < 0) {
     fundingText = `资金去向：减仓回笼 ${(Math.abs(netMove) * 100).toFixed(1)}%${capital === null ? "" : `（约 ${(capital * Math.abs(netMove)).toLocaleString("zh-CN", { maximumFractionDigits: 0 })} 元）`} 进入权益现金池，现金缓冲升至 ${(afterCash * 100).toFixed(1)}%。`;
   }
-
-  const reasons = [];
-  if (capTrimmed) reasons.push(`已触发总权益 ${(maxTotal * 100).toFixed(0)}% 硬封顶（保留 ${(cfg.min_cash_buffer * 100).toFixed(0)}% 现金底线）`);
-  if (hsBandWarning) reasons.push(hsBandWarning);
 
   return {
     valid: true,
@@ -270,9 +242,9 @@ export function calculatePortfolioPosition(data, hs300PctText, h30269PctText, bu
     },
     factors: { hs300: hsFactor, h30269: divFactor },
     sleeveReasons: { hs300: hsReason, h30269: divReason },
-    hsCanAct,
-    divCanAct,
-    canAct: (moveHs !== 0 && hsCanAct) || (moveDiv !== 0 && divCanAct),
+    hsCanAct: moveHs !== 0,
+    divCanAct: moveDiv !== 0,
+    canAct: moveHs !== 0 || moveDiv !== 0,
     capTrimmed,
     fundingText,
     reasons,

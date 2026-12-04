@@ -6,7 +6,7 @@
 //   * eastmoney       RPTA_WEB_TREASURYYIELD -> 10Y China government yield
 //
 // The bond series is forward-filled from PAST observations only.
-import { DEFAULT_CONFIG, buildSignalDetail, metrics, percentileOfHistory, runBacktest } from "./hs300-model.js";
+import {DEFAULT_CONFIG, buildSignalDetail, metrics, percentileOfHistory, runBacktest, windowExposures, windowNames, repairConfig, repairTarget} from "./hs300-model.js";
 import { conditionalLevels, confirmationState, dashboardQuality, valuationTable } from "./hs300-decision.js";
 import { buildPriceChart, liveAnalysis, quoteQuality } from "./hs300-live.js";
 
@@ -367,6 +367,35 @@ export function resultFromSettled(settled, quote = null, { now = new Date(), his
   const buyHold = series.dates.slice(first).map((d, i) => [d, series.tr[first + i] / series.tr[first]]);
   const table = valuationTable(series, settled.settled_price);
   const conditional = quality.analysis_available ? conditionalLevels(series, settled.settled_price, settled.bond_last, DEFAULT_CONFIG, { detail: cur, prevStates: cur.next_state }) : null;
+  // Locked-flat diagnostics: how long has every window wanted exposure while the
+  // model path itself sits flat?  The repair rule needs min_closes of these.
+  const repairCfg = repairConfig(DEFAULT_CONFIG);
+  let floorPositiveCloses = 0;
+  for (let k = last; k >= 0; k -= 1) {
+    const w = details[k] ? windowExposures(details[k], windowNames(DEFAULT_CONFIG)) : null;
+    if (!w || Math.min(...w) <= 0) break;
+    floorPositiveCloses += 1;
+  }
+  const modelExposure = run.exposures.length ? run.exposures[run.exposures.length - 1] : 0;
+  const floorExposure = cur.min_exposure;
+  const reentryRepair = {
+    enabled: repairCfg.enabled,
+    min_closes: repairCfg.minCloses,
+    flat_threshold: repairCfg.flatThreshold,
+    target: repairCfg.target,
+    floor_exposure: floorExposure,
+    target_exposure: Number.isFinite(floorExposure) && floorExposure > 0
+      ? repairTarget(windowExposures(cur, windowNames(DEFAULT_CONFIG)), 0, floorPositiveCloses) : null,
+    as_of: series.dates[last],
+    applicable: cur.agreed === false && Number.isFinite(floorExposure) && floorExposure > 0,
+    floor_positive_closes: floorPositiveCloses,
+    ready: repairCfg.enabled && cur.agreed === false && Number.isFinite(floorExposure) && floorExposure > 0
+      && floorPositiveCloses >= repairCfg.minCloses,
+    model_path_exposure: +modelExposure.toFixed(4),
+    model_path_below_floor: Number.isFinite(floorExposure) && modelExposure < floorExposure - repairCfg.flatThreshold,
+    note: "三窗口分歧时 HOLD 会冻结现仓。若你的实际仓位已空仓（<=5%），且三个窗口全部想要 >0 的仓位并连续满足 min_closes 个收盘日，"
+      + "应按最保守窗口补回一档；这条规则只补锁死状态，不改变任何严格共识信号。",
+  };
   const average = run.exposures.reduce((a, b) => a + b, 0) / run.exposures.length;
   const matched = buyHold.map(([d, nav]) => [d, 1 - average + average * nav]);
   const result = {
@@ -385,17 +414,23 @@ export function resultFromSettled(settled, quote = null, { now = new Date(), his
     bond: { value: settled.bond_last, as_of: settled.bond_date }, quality,
     windows, consensus: { agreed: cur.agreed, exposure: cur.consensus_exposure, vote: cur.vote, span: cur.span, min_exposure: cur.min_exposure, max_exposure: cur.max_exposure },
     target_exposure: cur.consensus_exposure, execution: confirmationState(signals),
+    reentry_repair: reentryRepair,
     ...table, conditional_levels: conditional,
     backtest: { cagr_calendar_pct: m.cagrCalendarPct, max_drawdown_pct: m.maxDrawdownPct,
       sharpe: m.sharpe, sharpe_zero_rf: m.sharpeZeroRf, trades: run.steps.length, avg_exposure: +average.toFixed(4),
+      locked_days: run.lockedDays, repair_days: run.repairDays,
       start: m.start, end: m.end, buy_hold: metrics(buyHold, 252, rfAnnual), budget_comparison: metrics(matched, 252, rfAnnual) },
     chart: { dates: series.dates.slice(-500), price: series.tr.slice(-500), pe: series.pe.slice(-500), exposure: run.exposures.slice(-500) },
     disclosures: [
       "仓位以沪深300策略专用资金池为分母，不是家庭总资产；本页面未读取你的真实持仓。",
       "当前分析根据最新点位即时估算PE、ERP与三窗口目标（含±2.0分位回滞缓冲）；它是盘中辅助判断，未完成的当日日线不会计作收盘确认。历史回测仍使用收盘信号、次日收盘成交，不能作为盘中交易业绩。",
       "三窗口均有足够历史且目标一致才给目标仓位；分歧仅表示模型不调仓，不能据此断言市场没有投资优势。",
+      "v2.6 起加入锁死修复：若账户已空仓而三窗口全部想要 >0 的仓位并连续满足 5 个收盘日，按最保守窗口补回一档。"
+        + "同口径实测代价为年化 9.77% → 9.39%（最大回撤不变），换取锁死天数 362 → 27。",
       "研究参数在同一历史样本中检验，没有干净独立盲测期或经核实的实盘业绩。历史回测不代表未来收益。",
-      "v2.5 回测使用 H00300 全收益指数，按实际日历天数扣除 ETF 年化管理托管费 0.20%、计入闲置现金年化收益 1.8%、交易单边费用 5bp；夏普比率按扣除 1.8% 无风险利率的超额收益估算。",
+      `v2.6 回测使用 H00300 全收益指数，按实际日历天数扣除 ETF 年化管理托管费 0.20%、计入闲置现金年化收益 `
+        + `${(DEFAULT_CONFIG.execution.cash_yield_annual * 100).toFixed(2)}%（当前10年国债 ${settled.bond_last.toFixed(2)}%）、`
+        + "交易单边费用 5bp；夏普比率按扣除 1.8% 无风险利率的超额收益估算。现金收益假设高于当前国债时，回测年化偏乐观。",
       "等初始预算比较中的比例来自事后平均仓位，不是波动率匹配，也不是可提前获得的最优比例。最大回撤不代表未来亏损上限。",
     ],
   };

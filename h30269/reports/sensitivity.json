@@ -1,0 +1,298 @@
+{
+  "model_version": "V3.3-auto-1.0",
+  "sample": [
+    "20171229",
+    "20261124"
+  ],
+  "baseline": {
+    "cagr_calendar_pct": 7.7021,
+    "max_drawdown_pct": -14.2154,
+    "sharpe": 0.5587,
+    "buys": 24,
+    "sells": 22,
+    "avg_exposure_pct": 70.67,
+    "sell_then_buy_within_30d": 1
+  },
+  "sweeps": [
+    {
+      "parameter": "relative thresholds",
+      "cases": [
+        {
+          "label": "strong_sell 5",
+          "cagr_calendar_pct": 8.1113,
+          "max_drawdown_pct": -14.19,
+          "sharpe": 0.6062,
+          "buys": 34,
+          "sells": 30,
+          "avg_exposure_pct": 68.01,
+          "sell_then_buy_within_30d": 3
+        },
+        {
+          "label": "baseline(7)",
+          "cagr_calendar_pct": 7.7021,
+          "max_drawdown_pct": -14.2154,
+          "sharpe": 0.5587,
+          "buys": 24,
+          "sells": 22,
+          "avg_exposure_pct": 70.67,
+          "sell_then_buy_within_30d": 1
+        },
+        {
+          "label": "strong_sell 9",
+          "cagr_calendar_pct": 7.6768,
+          "max_drawdown_pct": -14.2154,
+          "sharpe": 0.5536,
+          "buys": 22,
+          "sells": 20,
+          "avg_exposure_pct": 71.21,
+          "sell_then_buy_within_30d": 3
+        },
+        {
+          "label": "buy_max -2",
+          "cagr_calendar_pct": 7.7886,
+          "max_drawdown_pct": -13.7681,
+          "sharpe": 0.5702,
+          "buys": 22,
+          "sells": 22,
+          "avg_exposure_pct": 69.92,
+          "sell_then_buy_within_30d": 1
+        },
+        {
+          "label": "buy_max -0.5",
+          "cagr_calendar_pct": 7.7437,
+          "max_drawdown_pct": -14.2457,
+          "sharpe": 0.5617,
+          "buys": 24,
+          "sells": 22,
+          "avg_exposure_pct": 70.79,
+          "sell_then_buy_within_30d": 1
+        }
+      ]
+    },
+    {
+      "parameter": "own-gain gates",
+      "cases": [
+        {
+          "label": "40d>=3",
+          "cagr_calendar_pct": 7.7239,
+          "max_drawdown_pct": -14.2154,
+          "sharpe": 0.5605,
+          "buys": 24,
+          "sells": 21,
+          "avg_exposure_pct": 70.65,
+          "sell_then_buy_within_30d": 1
+        },
+        {
+          "label": "baseline(5/8)",
+          "cagr_calendar_pct": 7.7021,
+          "max_drawdown_pct": -14.2154,
+          "sharpe": 0.5587,
+          "buys": 24,
+          "sells": 22,
+          "avg_exposure_pct": 70.67,
+          "sell_then_buy_within_30d": 1
+        },
+        {
+          "label": "40d>=8",
+          "cagr_calendar_pct": 7.6338,
+          "max_drawdown_pct": -14.2154,
+          "sharpe": 0.5468,
+          "buys": 21,
+          "sells": 15,
+          "avg_exposure_pct": 71.7,
+          "sell_then_buy_within_30d": 2
+        },
+        {
+          "label": "120d off",
+          "cagr_calendar_pct": 7.5082,
+          "max_drawdown_pct": -14.2154,
+          "sharpe": 0.5478,
+          "buys": 26,
+          "sells": 29,
+          "avg_exposure_pct": 69.33,
+          "sell_then_buy_within_30d": 3
+        },
+        {
+          "label": "120d>=5",
+          "cagr_calendar_pct": 7.6704,
+          "max_drawdown_pct": -14.2154,
+          "sharpe": 0.5581,
+          "buys": 25,
+          "sells": 24,
+          "avg_exposure_pct": 70.14,
+          "sell_then_buy_within_30d": 1
+        },
+        {
+          "label": "120d>=12",
+          "cagr_calendar_pct": 7.9037,
+          "max_drawdown_pct": -14.2154,
+          "sharpe": 0.5636,
+          "buys": 20,
+          "sells": 15,
+          "avg_exposure_pct": 72.84,
+          "sell_then_buy_within_30d": 3
+        },
+        {
+          "label": "120d>=15",
+          "cagr_calendar_pct": 7.7807,
+          "max_drawdown_pct": -14.2154,
+          "sharpe": 0.5477,
+          "buys": 20,
+          "sells": 11,
+          "avg_exposure_pct": 73.42,
+          "sell_then_buy_within_30d": 2
+        }
+      ]
+    },
+    {
+      "parameter": "confirmation closes",
+      "cases": [
+        {
+          "label": "tactical 1",
+          "cagr_calendar_pct": 7.6562,
+          "max_drawdown_pct": -14.2154,
+          "sharpe": 0.5574,
+          "buys": 24,
+          "sells": 23,
+          "avg_exposure_pct": 70.2,
+          "sell_then_buy_within_30d": 0
+        },
+        {
+          "label": "baseline(2/5)",
+          "cagr_calendar_pct": 7.7021,
+          "max_drawdown_pct": -14.2154,
+          "sharpe": 0.5587,
+          "buys": 24,
+          "sells": 22,
+          "avg_exposure_pct": 70.67,
+          "sell_then_buy_within_30d": 1
+        },
+        {
+          "label": "tactical 3",
+          "cagr_calendar_pct": 7.7557,
+          "max_drawdown_pct": -14.2154,
+          "sharpe": 0.5614,
+          "buys": 23,
+          "sells": 20,
+          "avg_exposure_pct": 71.05,
+          "sell_then_buy_within_30d": 1
+        },
+        {
+          "label": "core 3",
+          "cagr_calendar_pct": 7.7175,
+          "max_drawdown_pct": -14.2154,
+          "sharpe": 0.56,
+          "buys": 24,
+          "sells": 21,
+          "avg_exposure_pct": 70.67,
+          "sell_then_buy_within_30d": 1
+        },
+        {
+          "label": "core 8",
+          "cagr_calendar_pct": 7.7192,
+          "max_drawdown_pct": -14.2154,
+          "sharpe": 0.56,
+          "buys": 24,
+          "sells": 21,
+          "avg_exposure_pct": 70.69,
+          "sell_then_buy_within_30d": 1
+        }
+      ]
+    },
+    {
+      "parameter": "execution",
+      "cases": [
+        {
+          "label": "reduce 5pp",
+          "cagr_calendar_pct": 7.4762,
+          "max_drawdown_pct": -14.2154,
+          "sharpe": 0.53,
+          "buys": 20,
+          "sells": 26,
+          "avg_exposure_pct": 72.48,
+          "sell_then_buy_within_30d": 5
+        },
+        {
+          "label": "baseline(10pp)",
+          "cagr_calendar_pct": 7.7021,
+          "max_drawdown_pct": -14.2154,
+          "sharpe": 0.5587,
+          "buys": 24,
+          "sells": 22,
+          "avg_exposure_pct": 70.67,
+          "sell_then_buy_within_30d": 1
+        },
+        {
+          "label": "reduce 15pp",
+          "cagr_calendar_pct": 7.6899,
+          "max_drawdown_pct": -14.2154,
+          "sharpe": 0.5609,
+          "buys": 25,
+          "sells": 18,
+          "avg_exposure_pct": 70.1,
+          "sell_then_buy_within_30d": 0
+        },
+        {
+          "label": "cooldown 3",
+          "cagr_calendar_pct": 7.8134,
+          "max_drawdown_pct": -14.2448,
+          "sharpe": 0.571,
+          "buys": 26,
+          "sells": 25,
+          "avg_exposure_pct": 70.2,
+          "sell_then_buy_within_30d": 0
+        },
+        {
+          "label": "cooldown 10",
+          "cagr_calendar_pct": 7.523,
+          "max_drawdown_pct": -14.19,
+          "sharpe": 0.5396,
+          "buys": 21,
+          "sells": 17,
+          "avg_exposure_pct": 71.06,
+          "sell_then_buy_within_30d": 1
+        }
+      ]
+    },
+    {
+      "parameter": "bond support",
+      "cases": [
+        {
+          "label": "neutral 1.0/1.5",
+          "cagr_calendar_pct": 7.6979,
+          "max_drawdown_pct": -14.2154,
+          "sharpe": 0.5582,
+          "buys": 24,
+          "sells": 22,
+          "avg_exposure_pct": 70.69,
+          "sell_then_buy_within_30d": 1
+        },
+        {
+          "label": "baseline(1.2/1.8)",
+          "cagr_calendar_pct": 7.7021,
+          "max_drawdown_pct": -14.2154,
+          "sharpe": 0.5587,
+          "buys": 24,
+          "sells": 22,
+          "avg_exposure_pct": 70.67,
+          "sell_then_buy_within_30d": 1
+        },
+        {
+          "label": "neutral 1.5/2.0",
+          "cagr_calendar_pct": 7.8953,
+          "max_drawdown_pct": -13.7681,
+          "sharpe": 0.5848,
+          "buys": 24,
+          "sells": 22,
+          "avg_exposure_pct": 69.07,
+          "sell_then_buy_within_30d": 1
+        }
+      ]
+    }
+  ],
+  "cagr_range_pct": [
+    7.4762,
+    8.1113
+  ],
+  "note": "单参数扰动，全部为样本内结果；用于判断结论对参数是否敏感，不构成样本外验证。"
+}

@@ -1,6 +1,6 @@
 {
-  "version": "v2.5",
-  "as_of": "2026-11-25",
+  "version": "v2.6",
+  "as_of": "2026-12-04",
   "data": {
     "price_index": "000300",
     "total_return_index": "H00300",
@@ -88,9 +88,16 @@
       "erp_percentile_pp": 2.0
     },
     "combine": "strict",
-    "note": "各窗口带 ±2.0 分位点回滞缓冲以消除阈值附近锯齿调仓，随后计算 min(pe_ladder, erp_gate) 并向下量化至 12.5% 网格。三窗口均充足且目标一致才触发调仓；分歧则 HOLD，同时在仓位测算器中提示现仓是否超出三窗口上下沿区间。",
+    "note": "各窗口带 ±2.0 分位点回滞缓冲以消除阈值附近锯齿调仓，随后计算 min(pe_ladder, erp_gate) 并向下量化至 12.5% 网格。三窗口均充足且目标一致才触发调仓；分歧则 HOLD，同时在仓位测算器中提示现仓是否超出三窗口上下沿区间。HOLD 冻结现仓时由 reentry_repair 兜底，避免长期锁死在 0%。",
     "tolerance_steps": 0,
-    "tolerance_rule": "conservative"
+    "tolerance_rule": "conservative",
+    "reentry_repair": {
+      "enabled": true,
+      "min_closes": 5,
+      "target": "min_window",
+      "flat_threshold": null,
+      "note": "缺陷修复：三窗口分歧时 HOLD 会把现仓原样冻结，账户一旦被打到 0% 就可能无限期踏空。本规则仅在『账户已空仓（<= 死区）且三个窗口全部想要 >0 的仓位』连续满足 min_closes 个收盘日时，按最保守窗口（min）补回一档；其余情况仍走严格共识。同口径样本内实测：锁死天数 362 -> 27，年化 9.77% -> 9.39%，最大回撤不变。"
+    }
   },
   "execution": {
     "timing": "signal_at_close_t, fill_at_close_t+1",
@@ -104,7 +111,8 @@
     "cash_yield_annual": 0.018,
     "etf_fee_annual": 0.002,
     "risk_free_annual": 0.018,
-    "note": "deadband 是绝对仓位差阈值；买入1日确认、卖出2日确认；回测按实际日历天数计入货基现金年化1.8%、ETF管理托管年费0.20%，夏普按超额收益（扣除1.8%无风险利率）计算"
+    "note": "deadband 是绝对仓位差阈值；买入1日确认、卖出2日确认；回测按实际日历天数计入货基现金年化1.8%、ETF管理托管年费0.20%，夏普按超额收益（扣除1.8%无风险利率）计算；clean_extremes=true 时目标为 0% 或 100% 不受 5% 死区限制，且最后一步直接落到目标，避免留下无法清理的残余仓位。",
+    "clean_extremes": true
   },
   "budget": {
     "denominator": "strategy_budget",

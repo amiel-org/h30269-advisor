@@ -1,5 +1,5 @@
 {
-  "model_version": "V3.2-auto-1.0",
+  "model_version": "V3.3-auto-1.0",
   "sample": {
     "raw_start": "20130101",
     "backtest_start": "20171229",
@@ -53,36 +53,36 @@
       "full": {
         "start": "20171229",
         "end": "20261124",
-        "cagr_calendar_pct": 7.4381,
+        "cagr_calendar_pct": 7.7021,
         "max_drawdown_pct": -14.2154,
-        "sharpe": 0.5431,
-        "sharpe_zero_rf": 0.6953,
-        "end_nav": 1.893688
+        "sharpe": 0.5587,
+        "sharpe_zero_rf": 0.7088,
+        "end_nav": 1.935524
       },
       "pre_2022": {
         "start": "20171229",
         "end": "20220104",
-        "cagr_calendar_pct": 6.2468,
+        "cagr_calendar_pct": 6.2713,
         "max_drawdown_pct": -14.2154,
-        "sharpe": 0.4307,
-        "sharpe_zero_rf": 0.577,
-        "end_nav": 1.275224
+        "sharpe": 0.4321,
+        "sharpe_zero_rf": 0.5782,
+        "end_nav": 1.276409
       },
       "post_2022": {
         "start": "20220104",
         "end": "20261124",
-        "cagr_calendar_pct": 8.4271,
+        "cagr_calendar_pct": 8.8923,
         "max_drawdown_pct": -11.663,
-        "sharpe": 0.6436,
-        "sharpe_zero_rf": 0.8013,
-        "end_nav": 1.893688
+        "sharpe": 0.6688,
+        "sharpe_zero_rf": 0.8226,
+        "end_nav": 1.935524
       },
-      "buys": 26,
-      "sells": 30,
-      "trades": 56,
+      "buys": 24,
+      "sells": 22,
+      "trades": 46,
       "may_july_ex_div_buys": 12,
-      "avg_exposure_pct": 68.99,
-      "turnover": 4.7349
+      "avg_exposure_pct": 70.67,
+      "turnover": 3.8992
     }
   },
   "starting_cash_0pct": {
@@ -125,36 +125,36 @@
       "full": {
         "start": "20171229",
         "end": "20261124",
-        "cagr_calendar_pct": 8.153,
+        "cagr_calendar_pct": 8.4189,
         "max_drawdown_pct": -11.663,
-        "sharpe": 0.6455,
-        "sharpe_zero_rf": 0.8113,
-        "end_nav": 2.009382
+        "sharpe": 0.6601,
+        "sharpe_zero_rf": 0.8232,
+        "end_nav": 2.053801
       },
       "pre_2022": {
         "start": "20171229",
         "end": "20220104",
-        "cagr_calendar_pct": 7.8204,
+        "cagr_calendar_pct": 7.8457,
         "max_drawdown_pct": -10.9135,
-        "sharpe": 0.6507,
-        "sharpe_zero_rf": 0.8283,
-        "end_nav": 1.353134
+        "sharpe": 0.6517,
+        "sharpe_zero_rf": 0.8289,
+        "end_nav": 1.354409
       },
       "post_2022": {
         "start": "20220104",
         "end": "20261124",
-        "cagr_calendar_pct": 8.4271,
+        "cagr_calendar_pct": 8.8923,
         "max_drawdown_pct": -11.663,
-        "sharpe": 0.6436,
-        "sharpe_zero_rf": 0.8013,
-        "end_nav": 2.009382
+        "sharpe": 0.6688,
+        "sharpe_zero_rf": 0.8226,
+        "end_nav": 2.053801
       },
-      "buys": 29,
-      "sells": 30,
-      "trades": 59,
+      "buys": 27,
+      "sells": 22,
+      "trades": 49,
       "may_july_ex_div_buys": 12,
-      "avg_exposure_pct": 58.49,
-      "turnover": 5.2174
+      "avg_exposure_pct": 60.17,
+      "turnover": 4.3805
     }
   },
   "benchmarks": {

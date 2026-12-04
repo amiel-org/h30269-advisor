@@ -87,6 +87,8 @@ for (const [jsKey, pyKey] of metricMap) {
     `${jsKey}: js=${m[jsKey]} py=${exp[pyKey]}`);
 }
 assert.equal(run.steps.length, expected.trades, `trade count js=${run.steps.length} py=${expected.trades}`);
+assert.equal(run.lockedDays, expected.locked_days, `locked-flat days js=${run.lockedDays} py=${expected.locked_days}`);
+assert.equal(run.repairDays, expected.repair_days, `repair days js=${run.repairDays} py=${expected.repair_days}`);
 assert.ok(Math.abs(run.turnover - expected.turnover) < 1e-6, "total turnover");
 for (let i = 0; i < run.steps.length; i += 1) {
   const a = run.steps[i], b = expected.steps[i];
@@ -104,6 +106,6 @@ const last = series.dates.length - 1;
 assert.equal(rawSignals[last], expected.current.consensus,
   `current consensus js=${rawSignals[last]} py=${expected.current.consensus}`);
 
-console.log(`parity OK  | signals=${signals.length}  trades=${run.steps.length}  ` +
+console.log(`parity OK  | signals=${signals.length}  trades=${run.steps.length}  locked=${run.lockedDays}  ` +
             `HOLD=${jsHold}  CAGR=${m.cagrCalendarPct}%  MaxDD=${m.maxDrawdownPct}%  ` +
             `Sharpe=${m.sharpe}  consensus=${rawSignals[last]}`);

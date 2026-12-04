@@ -108,7 +108,7 @@ def main() -> int:
     ref = build_series(raw)
 
     from data import align
-    from model import Config, Series, build_signal_detail, build_signals
+    from model import Config, Series, build_signal_detail, build_signals, metrics
     cfg = Config.load()
     s = align()
 
@@ -200,12 +200,38 @@ def main() -> int:
     mono = all(qz(min(lad(p), 1.0)) >= qz(min(lad(p + 5), 1.0)) for p in range(0, 100))
     check("target is non-increasing in PE percentile", mono)
 
+    print("7. locked-flat repair invariants")
+    from model import repair_target, run_backtest
+    names = [w["name"] for w in cfg.windows]
+    check("repair fires only when flat and every window wants exposure",
+          repair_target([0.125, 0.375, 0.625], 0.0, cfg.repair_min_closes, cfg) == 0.125
+          and repair_target([0.125, 0.375, 0.625], 0.3, 99, cfg) is None
+          and repair_target([0.0, 0.375, 0.625], 0.0, 99, cfg) is None
+          and repair_target([0.125, 0.375, 0.625], 0.0, 1, cfg) is None)
+    check("repair target is the most conservative window",
+          repair_target([0.625, 0.125, 0.375], 0.0, cfg.repair_min_closes, cfg) == 0.125)
+    signals = build_signals(s, cfg)
+    on = run_backtest(s, cfg, signals, lag=1)
+    off_cfg = Config(json.loads(json.dumps(cfg.raw)))
+    off_cfg.raw["allocation"]["reentry_repair"]["enabled"] = False
+    off_cfg.repair_enabled = False
+    off = run_backtest(s, off_cfg, signals, lag=1)
+    check("the defect is measurable with the repair off", off.locked_days > 100,
+          f"locked={off.locked_days}")
+    check("the repair removes at least 90% of the locked days",
+          on.locked_days <= off.locked_days * 0.10,
+          f"on={on.locked_days} off={off.locked_days}")
+    cost = metrics(on.curve, risk_free_annual=cfg.risk_free_annual)["cagr_calendar_pct"] \
+        - metrics(off.curve, risk_free_annual=cfg.risk_free_annual)["cagr_calendar_pct"]
+    check("the repair's in-sample cost stays below 0.6pp CAGR", abs(cost) < 0.6, f"cost={cost:.3f}pp")
+    print(f"       (locked days {off.locked_days} -> {on.locked_days}, CAGR cost {cost:+.2f}pp)")
+
     if not args.live:
         print()
         print("offline audit complete:", "ALL PASS" if not failures else f"{len(failures)} FAILED")
         return 1 if failures else 0
 
-    print("7. deployed worker: settled signal contract")
+    print("8. deployed worker: settled signal contract")
     def get(url, method="GET"):
         req = urllib.request.Request(url, method=method, headers={"User-Agent": UA})
         return json.loads(urllib.request.urlopen(req, timeout=40).read().decode())

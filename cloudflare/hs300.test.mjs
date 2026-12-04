@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { readFileSync } from "node:fs";
-import { DEFAULT_CONFIG, HOLD, buildSignals, metrics, runBacktest, windowStateAt, windowTargets } from "./lib/hs300-model.js";
+import { DEFAULT_CONFIG, HOLD, buildSignals, metrics, repairConfig, repairTarget, runBacktest,
+  windowExposures, windowNames, windowStateAt, windowTargets } from "./lib/hs300-model.js";
 import { SETTLED_KEY, alignSeries, buildHs300Result, fetchIntraday, fetchTencentQuote, resultFromSettled } from "./lib/hs300-data.js";
 import { conditionalLevels, confirmationState, signalDetail } from "./lib/hs300-decision.js";
 import { DASH_KEY, getHs300Dashboard } from "./lib/hs300-dashboard.js";
@@ -23,6 +24,68 @@ const positionFixture = () => ({ execution: { step_size: .125, deadband: .05 }, 
   quality: { available: true, can_decide: true }, consensus: { agreed: false, exposure: "HOLD" },
   windows: { full: { exposure: .375 }, "10y": { exposure: .875 }, "5y": { exposure: .375 } },
 } });
+
+// ---- v2.6 locked-flat repair ------------------------------------------------ //
+const REPAIR_DATES = ["20260105", "20260106", "20260107", "20260108", "20260109", "20260112",
+  "20260113", "20260114", "20260115", "20260116", "20260119", "20260120"];
+const synth = (n, tr) => ({ dates: REPAIR_DATES.slice(0, n), tr: tr || Array(n).fill(1), pe: Array(n).fill(10), spread: Array(n).fill(5) });
+const fakeDetails = (exposures, n) => Array.from({ length: n }, () => ({
+  windows: Object.fromEntries(windowNames().map((name, i) => [name, { exposure: exposures[i] }])),
+}));
+
+test("repairTarget only fires for a flat account below every window", () => {
+  const rr = repairConfig();
+  assert.equal(rr.enabled, true);
+  assert.equal(rr.minCloses, 5);
+  assert.equal(repairTarget(null, 0, 99), null);
+  assert.equal(repairTarget([0.125, 0.375, 0.625], 0.3, 99), null);
+  assert.equal(repairTarget([0, 0.375, 0.625], 0, 99), null);
+  assert.equal(repairTarget([0.125, 0.375, 0.625], 0, 1), null);
+  assert.equal(repairTarget([0.125, 0.375, 0.625], 0, 5), 0.125);
+  assert.equal(windowExposures(null, windowNames()), null);
+  assert.equal(windowExposures({ windows: { full: { exposure: null } } }, ["full"]), null);
+});
+
+test("a locked flat account is lifted to the most conservative window", () => {
+  const run = runBacktest(synth(12), DEFAULT_CONFIG, Array(12).fill(HOLD), 0, fakeDetails([0.125, 0.375, 0.625], 12));
+  assert.ok(run.steps.length > 0);
+  assert.equal(run.steps[0].kind, "buy");
+  assert.equal(run.steps[0].target, 0.125);
+  assert.ok(run.repairDays > 0);
+  assert.ok(run.lockedDays > 0);
+});
+
+test("repair never overrides a real consensus and waits for min_closes", () => {
+  const agreed = runBacktest(synth(12), DEFAULT_CONFIG, Array(12).fill(0.375), 0, fakeDetails([0.125, 0.375, 0.625], 12));
+  assert.equal(agreed.repairDays, 0);
+  assert.ok(agreed.steps.every((s) => s.target === 0.375));
+  const tooEarly = runBacktest(synth(5), DEFAULT_CONFIG, Array(5).fill(HOLD), 0, fakeDetails([0.125, 0.375, 0.625], 5));
+  assert.equal(tooEarly.steps.length, 0);
+});
+
+test("the defect is still reported when the repair is switched off", () => {
+  const cfg = structuredClone(DEFAULT_CONFIG);
+  cfg.allocation.reentry_repair.enabled = false;
+  const run = runBacktest(synth(12), cfg, Array(12).fill(HOLD), 0, fakeDetails([0.125, 0.375, 0.625], 12));
+  assert.equal(run.steps.length, 0);
+  assert.ok(run.lockedDays > 0);
+});
+
+test("a target of zero is reached exactly instead of leaving an uncleanable stub", () => {
+  const tr = [1, 1, 1, 1, 1.3, 1.3, 1.3, 1.3, 1.3, 1.3, 1.3, 1.3];
+  const run = runBacktest(synth(12, tr), DEFAULT_CONFIG, [...Array(4).fill(0.125), ...Array(8).fill(0)], 0, Array(12).fill(null));
+  assert.ok(Math.abs(run.exposures.at(-1)) < 1e-9);
+});
+
+test("the settled payload exposes the repair state", () => {
+  const r = resultFromSettled(settled, null, { now });
+  assert.equal(r.model_version, DEFAULT_CONFIG.version);
+  assert.equal(r.reentry_repair.enabled, true);
+  assert.equal(r.reentry_repair.min_closes, 5);
+  assert.equal(typeof r.reentry_repair.floor_positive_closes, "number");
+  assert.equal(r.reentry_repair.applicable, r.reentry_repair.floor_exposure > 0);
+  assert.equal(r.backtest.locked_days, 27);
+});
 
 test("disagreement still calculates entered holdings and every scenario in cash", () => {
   const data = positionFixture(), copy = structuredClone(data);
@@ -495,8 +558,8 @@ test("hung refresh terminates with or without a saved dashboard", async () => {
   }), /超时/);
 });
 
-test("concurrent refreshes share one build and save current history", async () => {
-  const env = memoryEnv();
+test("concurrent Node refreshes share one build and save current history", async () => {
+  const env = { ...memoryEnv(), HS300_SHARE_REFRESH: true };
   let calls = 0;
   const builder = async () => {
     calls += 1; await new Promise((r) => setTimeout(r, 10));
@@ -506,4 +569,39 @@ test("concurrent refreshes share one build and save current history", async () =
   assert.equal(calls, 1);
   assert.deepEqual(a, b);
   assert.equal(a.history.at(-1).as_of, "20261014");
+});
+
+
+test("standalone reentry acts on official data and explicit empty holdings", () => {
+  const windows = { full: { exposure: 0.125 }, "10y": { exposure: 0.375 }, "5y": { exposure: 0.625 } };
+  const data = { windows, consensus: { agreed: false }, quality: { actionable: true },
+    reentry_repair: { enabled: true, ready: true, flat_threshold: 0.05, target_exposure: 0.125, floor_positive_closes: 5 } };
+  const result = calculatePosition(data, "0", "100000");
+  assert.equal(result.reentry, true);
+  assert.equal(result.canAct, true);
+  assert.equal(result.overall.moveAmount, 12500);
+  assert.equal(calculatePosition(data, "6", "100000").canAct, false);
+  data.quality.actionable = false;
+  assert.equal(calculatePosition(data, "0", "100000").canAct, false);
+});
+
+
+test("Worker refreshes do not share I/O across request lifetimes", async () => {
+  const env = memoryEnv();
+  let release;
+  const requestLifetime = new Promise((resolve) => { release = resolve; });
+  const first = getHs300Dashboard(env, true, { builder: async () => {
+    await requestLifetime;
+    return { model_version: DEFAULT_CONFIG.version, as_of: "20261013", price_index: { level: 3999 } };
+  } });
+  try {
+    const current = await getHs300Dashboard(env, true, {
+      builder: async () => ({ model_version: DEFAULT_CONFIG.version, as_of: "20261013", price_index: { level: 4000 } }),
+      timeoutMs: 100,
+    });
+    assert.equal(current.price_index.level, 4000);
+  } finally {
+    release();
+    await first;
+  }
 });

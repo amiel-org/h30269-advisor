@@ -40,7 +40,22 @@ function daysOld(value, now = new Date()) {
   const parsed = Date.parse(`${datePart}T00:00:00Z`);
   if (!Number.isFinite(parsed)) return null;
   const today = Date.parse(`${chinaDate(now)}T00:00:00Z`);
-  return Math.floor((today - parsed) / DAY_MS);
+  return parsed <= today ? Math.floor((today - parsed) / DAY_MS) : null;
+}
+
+function marketSession(now) {
+  const cn = shiftedChinaDate(now);
+  const weekday = cn.getUTCDay() >= 1 && cn.getUTCDay() <= 5;
+  const minute = cn.getUTCHours() * 60 + cn.getUTCMinutes();
+  return { trading: weekday && ((minute >= 570 && minute < 690) || (minute >= 780 && minute < 900)),
+    afterClose: weekday && minute >= 15 * 60 + 10, officialBarAllowed: minute >= 15 * 60 + 10 };
+}
+
+export function h30269QuoteIsCurrent(date, time, now = new Date()) {
+  if (date !== chinaDate(now) || !marketSession(now).trading) return false;
+  const hms = /^\d{2}:\d{2}$/.test(time) ? `${time}:00` : time;
+  const age = (now.getTime() - Date.parse(`${date}T${hms}+08:00`)) / 1000;
+  return Number.isFinite(age) && age >= -120 && age <= 180;
 }
 
 async function fetchWithRetry(url, options = {}, attempts = 3) {
@@ -110,11 +125,13 @@ export async function fetchCsiSeries(code, now = new Date(), { includeIntraday =
   if (String(payload.code) !== "200") {
     throw new Error(`中证历史行情失败 ${code}: ${payload.msg || "未知错误"}`);
   }
-  let rows = normalizeCsiRows(payload.data);
+  let rows = normalizeCsiRows(payload.data).filter((row) =>
+    row.date < today || (row.date === today && marketSession(now).officialBarAllowed));
   if (rows.length < 260) throw new Error(`中证历史行情不足 ${code}: 仅${rows.length}条`);
 
   let quoteStatus = "历史收盘";
-  if (includeIntraday) {
+  let quoteTime = null;
+  if (includeIntraday && marketSession(now).trading) {
     try {
       const quoteUrl = new URL(`${CSI_BASE}/perf/index-perf-oneday`);
       quoteUrl.search = new URLSearchParams({ indexCode: code });
@@ -128,7 +145,7 @@ export async function fetchCsiSeries(code, now = new Date(), { includeIntraday =
         : rawDate.length === 8
           ? `${rawDate.slice(0, 4)}-${rawDate.slice(4, 6)}-${rawDate.slice(6)}`
           : "";
-      if (quoteDay && Number.isFinite(current) && current > 0) {
+      if (h30269QuoteIsCurrent(quoteDay, header.tradeTime, now) && Number.isFinite(current) && current > 0) {
         const highs = perfList.map((r) => Number(r.high)).filter((v) => Number.isFinite(v) && v > 0);
         const lows = perfList.map((r) => Number(r.low)).filter((v) => Number.isFinite(v) && v > 0);
         const openVal = Number(header.openToday || current);
@@ -154,7 +171,8 @@ export async function fetchCsiSeries(code, now = new Date(), { includeIntraday =
           });
         }
         rows = [...byDate.values()].sort((a, b) => a.date.localeCompare(b.date));
-        quoteStatus = String(header.tradeTime || "") >= "15:05:00" ? "收盘后" : "盘中";
+        quoteStatus = "盘中";
+        quoteTime = header.tradeTime;
       }
     } catch {
       // Intraday endpoint failure leaves official daily series intact.
@@ -168,6 +186,7 @@ export async function fetchCsiSeries(code, now = new Date(), { includeIntraday =
     source_url: historyUrl.origin + historyUrl.pathname,
     fetched_at: chinaIso(now),
     quote_status: quoteStatus,
+    quote_time: quoteTime,
     cache_status: "live",
   };
 }
@@ -520,6 +539,7 @@ function computeReduceConfirmation(targetRows, benchmarkRows, quoteStatus) {
   const threshold = Number(config.thresholds.relative.strong_sell_min);
   const sellCfg = config.thresholds.sell_confirmation;
   const minRet40 = Number(sellCfg.target_40d_return_min);
+  const minRet120 = Number(sellCfg.target_120d_return_min || 0);
   const minMa250Dist = Number(sellCfg.ma250_distance_min);
   const intradayExcluded = quoteStatus === "盘中";
   const completedEnd = targetRows.length - (intradayExcluded ? 2 : 1);
@@ -534,6 +554,7 @@ function computeReduceConfirmation(targetRows, benchmarkRows, quoteStatus) {
       core_required_closes: coreRequired,
       core_confirmed: false,
       intraday_excluded: intradayExcluded,
+      min_own_120d_return_pct: minRet120,
       latest_completed_date: null,
       recent_closes: [],
     };
@@ -550,13 +571,18 @@ function computeReduceConfirmation(targetRows, benchmarkRows, quoteStatus) {
     const ma250 = mean(closes.slice(index - 249, index + 1));
     const distMa250 = (closes[index] / ma250 - 1) * 100;
     const primary = windows[primaryWindow];
+    // 红利自身的 120 日全收益涨幅：区分"红利自己涨出来的过热"与
+    // "大盘暴跌造成的相对强势"。后者不是红利贵，不应触发减仓。
+    const ownRet120 = closes[index] / closes[index - 120] - 1;
     const passed = robustOverheat
       && (targetReturn * 100 >= minRet40)
+      && (ownRet120 * 100 >= minRet120)
       && (distMa250 >= minMa250Dist);
     const value = {
       adjusted_spread_pct: primary.adjusted_spread_pct,
       beta: primary.beta,
       sufficient: primary.sufficient,
+      own_120d_return_pct: ownRet120 * 100,
       passed,
     };
     cache.set(index, value);
@@ -574,6 +600,7 @@ function computeReduceConfirmation(targetRows, benchmarkRows, quoteStatus) {
       date: targetRows[index].date,
       beta_adjusted_spread_pct: item.adjusted_spread_pct,
       beta: item.beta,
+      own_120d_return_pct: item.own_120d_return_pct,
       passed: item.passed,
     });
   }
@@ -586,6 +613,7 @@ function computeReduceConfirmation(targetRows, benchmarkRows, quoteStatus) {
     core_required_closes: coreRequired,
     core_confirmed: consecutive >= coreRequired,
     intraday_excluded: intradayExcluded,
+    min_own_120d_return_pct: minRet120,
     latest_completed_date: targetRows[completedEnd].date,
     recent_closes: recentCloses,
   };
@@ -687,6 +715,7 @@ export function computeMetrics(targetRows, benchmarkRows, dividend, bond, quoteS
 
   const targetReturn40 = trNow / sigTargetClose.at(-41) - 1;
   const benchmarkReturn40 = trBenchNow / sigBenchClose.at(-41) - 1;
+  const targetReturn120 = trNow / sigTargetClose.at(-121) - 1;
   const rawRelative = targetReturn40 - benchmarkReturn40;
   const betaSnapshot = computeBetaSnapshot(sigTarget, sigBench, targetReturn40, benchmarkReturn40, quoteStatus);
   const primary = betaSnapshot.primary;
@@ -715,6 +744,8 @@ export function computeMetrics(targetRows, benchmarkRows, dividend, bond, quoteS
     benchmark_40d_base_date: sigBench.at(-41).date,
     target_40d_return_pct: targetReturn40 * 100,
     benchmark_40d_return_pct: benchmarkReturn40 * 100,
+    target_120d_return_pct: targetReturn120 * 100,
+    target_120d_base_date: sigTarget.at(-121).date,
     raw_relative_spread_pct: rawRelative * 100,
     relative_spread_pct: primary.adjusted_spread_pct,
     beta_adjusted_spread_pct: primary.adjusted_spread_pct,
@@ -770,6 +801,8 @@ export function dataQuality(metrics, dividend, bond, warnings = [], now = new Da
   const marketAge = daysOld(metrics.trade_date, now);
   if (marketAge === null || marketAge > Number(config.max_market_age_days)) {
     blockers.push("行情日期过旧，拒绝给出买卖动作");
+  } else if (marketAge > Number(config.warn_market_age_days || 3)) {
+    qualityWarnings.push(`行情已 ${marketAge} 天未更新（最新 ${metrics.trade_date}），动作请先核对数据源`);
   }
   for (const [name, value] of [["股息率", dividend], ["10年国债", bond]]) {
     const age = daysOld(value.as_of, now);
@@ -777,6 +810,8 @@ export function dataQuality(metrics, dividend, bond, warnings = [], now = new Da
       blockers.push(`${name}缺失或仅剩静态旧值，拒绝给出自动买卖动作`);
     } else if (age === null || age > Number(config.max_fundamental_age_days)) {
       blockers.push(`${name}数据超过${config.max_fundamental_age_days}天未更新（${value.as_of}），暂停自动交易动作`);
+    } else if (age > Number(config.warn_fundamental_age_days || 5)) {
+      qualityWarnings.push(`${name}已 ${age} 天未更新（${value.as_of}）`);
     }
   }
   if (String(metrics.beta_source || "").startsWith("fallback")) qualityWarnings.push("Beta历史样本不足，已使用保守回退值，禁止卖出确认");
@@ -827,6 +862,7 @@ export function evaluateRules(metrics, quality) {
   const aboveYear = metrics.distance_ma250_pct >= Number(sell.ma250_distance_min);
   const highAboveYear = metrics.distance_ma250_pct >= Number(sell.core_ma250_distance_min);
   const absoluteGain = metrics.target_40d_return_pct >= Number(sell.target_40d_return_min);
+  const ownGain120 = metrics.target_120d_return_pct >= Number(sell.target_120d_return_min || 0);
   const supportOk = new Set(["股债强支撑", "股债有支撑", "中性"]).has(support);
   const buyPct = buyTrancheForZone(zone);
 
@@ -851,6 +887,7 @@ export function evaluateRules(metrics, quality) {
     const reducePct = Number(config.execution.reduce_pct);
     if (!consensus.robust_overheat) return ruleResult("beta_window_conflict", "持有，Beta窗口分歧", "5年主信号进入相对过热区，但2年、3年、5年结果未全部达到7%，不执行卖出", { confirmed: false, scope: "战术仓", timing: "等待多窗口一致" });
     if (!absoluteGain) return ruleResult("overheat_protected", "持有，暂停新增", `相对差已过热，但红利全收益40日仅${metrics.target_40d_return_pct.toFixed(2)}%，未达到5%绝对涨幅确认`, { confirmed: false, scope: "战术仓", planned_pct: reducePct, timing: "等待红利自身涨幅确认" });
+    if (!ownGain120) return ruleResult("overheat_protected", "持有，暂停新增", `相对差已过热，但红利全收益120日仅${metrics.target_120d_return_pct.toFixed(2)}%，未达到${Number(sell.target_120d_return_min || 0).toFixed(0)}%自身涨幅确认；大盘下跌造成的相对强势不算红利过热`, { confirmed: false, scope: "战术仓", planned_pct: reducePct, timing: "等待红利自身涨幅确认" });
     if (!aboveYear) return ruleResult("overheat_protected", "持有，年线下方保护", `相对差已过热，但全收益仍低于MA250 ${Math.abs(metrics.distance_ma250_pct).toFixed(2)}%，不执行卖出`, { confirmed: false, scope: "战术仓", planned_pct: reducePct, timing: "等待站上MA250" });
     if (!confirmation.confirmed) {
       const note = intraday ? "；当前盘中值不计入确认" : "";
@@ -860,7 +897,7 @@ export function evaluateRules(metrics, quality) {
     const valuationWeak = new Set(["中性", "股债弱支撑"]).has(support) || (pePct !== null && pePct >= corePePct);
     const coreConfirmed = Boolean(confirmation.core_confirmed) && highAboveYear && valuationWeak;
     if (coreConfirmed) return ruleResult("reduce_core_review", `核心仓降档复核，本次减${reducePct}%`, "相对过热连续5个收盘日，全收益高于MA250至少10%，且估值或股债性价比进入偏贵区", { confirmed: true, scope: "核心仓复核 + 战术仓", pct: reducePct, core_action: "降档复核（保留45%底仓）", timing: "分批执行，核心仓保留底仓" });
-    return ruleResult(`reduce_tactical_${reducePct}`, `战术仓减${reducePct}%`, `Beta调整后过热已连续${required}个收盘完整确认，且红利全收益40日涨幅和MA250位置均达标`, { confirmed: true, scope: "战术仓", pct: reducePct, core_action: "不动", timing: "分批执行" });
+    return ruleResult(`reduce_tactical_${reducePct}`, `战术仓减${reducePct}%`, `Beta调整后过热已连续${required}个收盘完整确认，且红利全收益40日/120日涨幅和MA250位置均达标`, { confirmed: true, scope: "战术仓", pct: reducePct, core_action: "不动", timing: "分批执行" });
   }
   throw new Error(`未知信号区间：${zone}`);
 }
@@ -1053,6 +1090,27 @@ async function saveHistory(env, result) {
   return updated;
 }
 
+export function referenceDividendPayload(payload, reason) {
+  const result = payload.result;
+  const quality = { ...result.quality, confidence: "低", blockers: [...new Set([...(result.quality?.blockers || []), reason])] };
+  const evaluation = evaluateRules(result.metrics, quality);
+  return { ...payload, result: { ...result, quality, evaluation, position_advice: positionAdvice(evaluation) } };
+}
+
+export function revalidateDividendPayload(payload, now = new Date()) {
+  const result = payload.result;
+  const { trading, afterClose } = marketSession(now);
+  const date = result.metrics.trade_date;
+  const target = result.sources?.target;
+  if (target?.quote_status === "盘中" && !h30269QuoteIsCurrent(date, target.quote_time, now)) {
+    return referenceDividendPayload(payload, "盘中报价超时或交易时段结束，等待新数据");
+  }
+  if ((trading || afterClose) && date !== chinaDate(now)) {
+    return referenceDividendPayload(payload, "尚未取得本交易日行情，等待刷新");
+  }
+  return payload;
+}
+
 export async function refreshDashboard(env, { recordHistory = true, now = new Date() } = {}) {
   const trCode = config.total_return_code || "H20269";
   const bmTrCode = config.benchmark_total_return_code || "H00985";
@@ -1082,7 +1140,13 @@ export async function refreshDashboard(env, { recordHistory = true, now = new Da
     now,
     { targetTr: targetTrState.bundle, benchmarkTr: benchmarkTrState.bundle },
   );
-  const roundedResult = roundTree(result);
+  const officialLatest = [targetState, benchmarkState, targetTrState, benchmarkTrState]
+    .every((state) => state.bundle.rows.at(-1)?.date === result.metrics.trade_date);
+  const referenceReason = warnings.length ? "本次指数数据核验失败，缓存仅供参考"
+    : targetState.bundle.quote_status !== "盘中" && !officialLatest ? "等待两条价格指数及全收益指数的共同确认收盘" : null;
+  const validated = referenceReason
+    ? referenceDividendPayload({ result }, referenceReason) : revalidateDividendPayload({ result }, now);
+  const roundedResult = roundTree(validated.result);
   const history = recordHistory ? await saveHistory(env, roundedResult) : await loadHistory(env);
   const payload = {
     result: roundedResult,
@@ -1098,11 +1162,11 @@ async function dashboard(env, force = false) {
   const cached = await kvGet(env, "dashboard:latest");
   const age = cached?.cached_at ? Date.now() - Date.parse(cached.cached_at) : Number.POSITIVE_INFINITY;
   const sameModel = cached?.data?.result?.model_version === config.model_version;
-  if (!force && sameModel && cached?.data && age < DASHBOARD_CACHE_MS) return cached.data;
+  if (!force && sameModel && cached?.data && age >= 0 && age < DASHBOARD_CACHE_MS) return revalidateDividendPayload(cached.data);
   try {
     return await refreshDashboard(env, { recordHistory: force });
   } catch (error) {
-    if (sameModel && cached?.data) return cached.data;
+    if (sameModel && cached?.data) return referenceDividendPayload(cached.data, "本次行情刷新失败，上次结果仅供参考");
     throw error;
   }
 }

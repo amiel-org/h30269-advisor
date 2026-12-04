@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""H30269 red-dividend low-volatility V3.2 decision assistant.
+"""H30269 red-dividend low-volatility V3.3 decision assistant.
 
 Uses H20269 / H00985 total-return series for 40-day relative return, R²-shrunk
 multi-window Beta, and MA250 confirmation (eliminating dividend-season price
@@ -725,6 +725,7 @@ def compute_reduce_confirmation(
     threshold = float(config["thresholds"]["relative"]["strong_sell_min"])
     sell_cfg = config["thresholds"]["sell_confirmation"]
     min_ret40 = float(sell_cfg["target_40d_return_min"])
+    min_ret120 = float(sell_cfg.get("target_120d_return_min") or 0.0)
     min_ma250_dist = float(sell_cfg["ma250_distance_min"])
     intraday_excluded = quote_status == "盘中"
     completed_end = len(target_rows) - (2 if intraday_excluded else 1)
@@ -740,6 +741,7 @@ def compute_reduce_confirmation(
             "core_required_closes": core_required,
             "core_confirmed": False,
             "intraday_excluded": intraday_excluded,
+            "min_own_120d_return_pct": min_ret120,
             "latest_completed_date": None,
             "recent_closes": [],
         }
@@ -765,16 +767,21 @@ def compute_reduce_confirmation(
         )
         ma250 = mean(closes[index - 249 : index + 1])
         dist_ma250 = (closes[index] / ma250 - 1) * 100
+        # 红利自身的 120 日全收益涨幅：区分"红利自己涨出来的过热"与
+        # "大盘暴跌造成的相对强势"。后者不是红利贵，不应触发减仓。
+        own_ret120 = closes[index] / closes[index - 120] - 1
         primary = windows[primary_label]
         passed = (
             robust_overheat
             and (target_return * 100 >= min_ret40)
+            and (own_ret120 * 100 >= min_ret120)
             and (dist_ma250 >= min_ma250_dist)
         )
         cache[index] = {
             "adjusted_spread_pct": primary["adjusted_spread_pct"],
             "beta": primary["beta"],
             "sufficient": primary["sufficient"],
+            "own_120d_return_pct": own_ret120 * 100,
             "passed": passed,
         }
         return cache[index]
@@ -791,6 +798,7 @@ def compute_reduce_confirmation(
             "date": target_rows[index]["date"],
             "beta_adjusted_spread_pct": state_at(index)["adjusted_spread_pct"],
             "beta": state_at(index)["beta"],
+            "own_120d_return_pct": state_at(index)["own_120d_return_pct"],
             "passed": state_at(index)["passed"],
         }
         for index in range(recent_start, completed_end + 1)
@@ -804,6 +812,7 @@ def compute_reduce_confirmation(
         "core_required_closes": core_required,
         "core_confirmed": consecutive >= core_required,
         "intraday_excluded": intraday_excluded,
+        "min_own_120d_return_pct": min_ret120,
         "latest_completed_date": target_rows[completed_end]["date"],
         "recent_closes": recent_closes,
     }
@@ -948,6 +957,7 @@ def compute_metrics(
 
     target_ret40 = tr_now / sig_target_close[-41] - 1
     benchmark_ret40 = tr_bench_now / sig_bench_close[-41] - 1
+    target_ret120 = tr_now / sig_target_close[-121] - 1
     raw_relative = target_ret40 - benchmark_ret40
     beta_snapshot = compute_beta_snapshot(
         sig_target, sig_bench, target_ret40, benchmark_ret40, quote_status, config
@@ -990,6 +1000,8 @@ def compute_metrics(
         "benchmark_40d_base_date": sig_bench[-41]["date"],
         "target_40d_return_pct": target_ret40 * 100,
         "benchmark_40d_return_pct": benchmark_ret40 * 100,
+        "target_120d_return_pct": target_ret120 * 100,
+        "target_120d_base_date": sig_target[-121]["date"],
         "raw_relative_spread_pct": raw_relative * 100,
         "relative_spread_pct": adjusted_relative_pct,
         "beta_adjusted_spread_pct": adjusted_relative_pct,
@@ -1064,6 +1076,10 @@ def data_quality(
     market_age = _days_old(metrics["trade_date"], ref_date)
     if market_age is None or market_age > config["max_market_age_days"]:
         blockers.append("行情日期过旧，拒绝给出买卖动作")
+    elif market_age > int(config.get("warn_market_age_days") or 3):
+        quality_warnings.append(
+            f"行情已 {market_age} 天未更新（最新 {metrics['trade_date']}），动作请先核对数据源"
+        )
     for name, value in (("股息率", dividend), ("10年国债", bond)):
         age = _days_old(value.as_of, ref_date)
         if value.value is None or value.status in {"missing", "fallback"}:
@@ -1072,6 +1088,8 @@ def data_quality(
             blockers.append(
                 f"{name}数据超过{config['max_fundamental_age_days']}天未更新（{value.as_of}），暂停自动交易动作"
             )
+        elif age > int(config.get("warn_fundamental_age_days") or 5):
+            quality_warnings.append(f"{name}已 {age} 天未更新（{value.as_of}）")
     if str(metrics.get("beta_source", "")).startswith("fallback"):
         quality_warnings.append("Beta历史样本不足，已使用保守回退值，禁止卖出确认")
     beta_consensus = metrics.get("beta_consensus") or {}
@@ -1156,6 +1174,12 @@ def evaluate_rules(
     absolute_gain_confirmed = (
         metrics["target_40d_return_pct"]
         >= float(sell_thresholds["target_40d_return_min"])
+    )
+    # Fail safe: a payload without the 120-day leg must not be allowed to sell.
+    own_ret120 = metrics.get("target_120d_return_pct")
+    own_gain_120_confirmed = (
+        own_ret120 is not None
+        and own_ret120 >= float(sell_thresholds.get("target_120d_return_min") or 0.0)
     )
     support_ok = support in {"股债强支撑", "股债有支撑", "中性"}
     buy_pct = _buy_tranche_for_zone(zone, config)
@@ -1258,6 +1282,18 @@ def evaluate_rules(
                 planned_pct=reduce_pct,
                 timing="等待红利自身涨幅确认",
             )
+        if not own_gain_120_confirmed:
+            return result(
+                "overheat_protected",
+                "持有，暂停新增",
+                f"相对差已过热，但红利全收益120日仅{(own_ret120 if own_ret120 is not None else float('nan')):.2f}%，"
+                f"未达到{float(sell_thresholds.get('target_120d_return_min') or 0.0):.0f}%自身涨幅确认；"
+                "大盘下跌造成的相对强势不算红利过热",
+                confirmed=False,
+                scope="战术仓",
+                planned_pct=reduce_pct,
+                timing="等待红利自身涨幅确认",
+            )
         if not above_year:
             return result(
                 "overheat_protected",
@@ -1313,7 +1349,7 @@ def evaluate_rules(
         return result(
             f"reduce_tactical_{reduce_pct}",
             f"战术仓减{reduce_pct}%",
-            f"Beta调整后过热已连续{required_closes}个收盘完整确认，且红利全收益40日涨幅和MA250位置均达标",
+            f"Beta调整后过热已连续{required_closes}个收盘完整确认，且红利全收益40日/120日涨幅和MA250位置均达标",
             confirmed=True,
             scope="战术仓",
             pct=reduce_pct,
@@ -1392,7 +1428,7 @@ def render_markdown(result: dict[str, Any]) -> str:
     confirmation = m["reduce_confirmation"]
     execution = evaluation["execution"]
     lines = [
-        f"# 红利低波 V3.2 自动判定（{m['trade_date']}）",
+        f"# 红利低波 {result.get('model_version', '')} 自动判定（{m['trade_date']}）",
         "",
         f"## 结论：{evaluation['decision']}",
         "",
@@ -1403,6 +1439,8 @@ def render_markdown(result: dict[str, Any]) -> str:
         f"- 核心仓连续过热：{min(confirmation['consecutive_closes'], confirmation['core_required_closes'])}/{confirmation['core_required_closes']}",
         f"- 执行范围：{execution['scope']}；本次 {execution['pct']} 个百分点；核心仓 {execution['core_action']}",
         f"- 数据置信度：{q['confidence']}",
+        f"- 回测现金收益假设：年化 1.80%（当前10年国债 {m['bond10_pct']:.2f}%）；"
+        f"实际现金收益偏低会等比例压低回测年化",
         f"- 行情状态：{result['sources']['target']['quote_status']}",
         "",
         "## 核心指标",
@@ -1574,7 +1612,7 @@ def run(args: argparse.Namespace) -> dict[str, Any]:
 
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
-        description="自动抓取数据并输出红利低波H30269 V3.2买卖建议"
+        description="自动抓取数据并输出红利低波H30269买卖建议"
     )
     parser.add_argument("--config", default=str(DEFAULT_CONFIG))
     parser.add_argument("--offline", action="store_true", help="只用本地缓存")
@@ -1598,7 +1636,7 @@ def main() -> int:
     else:
         metrics = result["metrics"]
         print("=" * 60)
-        print(f"红利低波 V3.2：{result['evaluation']['decision']}")
+        print(f"红利低波 {result['model_version']}：{result['evaluation']['decision']}")
         print(f"交易日：{metrics['trade_date']}  置信度：{result['quality']['confidence']}")
         print(f"原因：{result['evaluation']['reason']}")
         pe_txt = f" | PE分位 {metrics['pe_percentile']:.1f}%" if metrics.get("pe_percentile") is not None else ""

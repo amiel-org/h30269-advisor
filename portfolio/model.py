@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""Dual-sleeve unified equity pool allocator (HS300 v2.5 + H30269 V3.2).
+"""Dual-sleeve unified equity pool allocator (HS300 v2.6 + H30269 V3.3).
 
 Single source of truth mirrored byte-for-byte in cloudflare/lib/portfolio-model.js
 and verified by cloudflare/portfolio-parity.mjs.

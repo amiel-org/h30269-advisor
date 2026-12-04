@@ -1,5 +1,5 @@
 {
-  "version": "v1.0",
+  "version": "v1.1",
   "name": "HS300 + H30269 双资产统一权益资金池配置层",
   "base_weights": {
     "hs300": 0.5,
@@ -34,5 +34,29 @@
     "etf_fee_annual": 0.002,
     "cash_yield_annual": 0.018,
     "risk_free_annual": 0.018
+  },
+  "reference_bands": {
+    "note": "参考配比改用区间表达：模型是状态机（核心仓+战术仓），单点参考值会掩盖不确定性。点参考值由下列配置推导，不再使用硬编码常数。",
+    "h30269": {
+      "core_floor": 0.45,
+      "core_cap": 0.7,
+      "tactical_cap": 0.3,
+      "heavy_line": 0.8,
+      "tactical_fill": {
+        "buy": 1.0,
+        "hold": 0.5,
+        "pause": 0.33,
+        "reduce": 0.17,
+        "core_review": 0.0
+      }
+    },
+    "hs300": {
+      "source_priority": [
+        "consensus",
+        "conservative_floor",
+        "model_path"
+      ],
+      "note": "三窗口一致取共识目标；分歧时取最保守窗口下沿，不再沿用回测持仓末值（那会把锁死状态传导到组合层）。"
+    }
   }
 }

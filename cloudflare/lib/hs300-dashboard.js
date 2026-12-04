@@ -13,7 +13,7 @@ const CACHE_MS = 25 * 1000;
 export const DASH_KEY = "hs300:dashboard:v6";
 const HIST_KEY = "hs300:history";
 const inFlight = new WeakMap();
-export const SERVICE_VERSION = "v2.9.0";
+export const SERVICE_VERSION = "v2.9.1";
 
 function readableError(error) {
   return error?.name === "AbortError" || /abort|timeout/i.test(error?.message || "")
@@ -102,25 +102,27 @@ export async function getHs300Dashboard(env, force = false, options = {}) {
   if (!force && valid && cached.data.analysis && age >= 0 && age < CACHE_MS) {
     return { ...referencePayload(cached.data), cache_age_seconds: Math.floor(age / 1000) };
   }
-  let pending = inFlight.get(env);
+  // Only Node can await a shared network promise across requests. Worker
+  // I/O belongs to the request (or scheduled event) that started it.
+  const shared = env.HS300_SHARE_REFRESH === true;
+  let pending = shared ? inFlight.get(env) : undefined;
   if (!pending) {
-    pending = refreshHs300(env, { ...options, forceCheck: force, recordHistory: true });
-    inFlight.set(env, pending);
+    pending = refreshHs300(env, { ...options, forceCheck: force, recordHistory: true }).catch(async (error) => {
+      if (!valid) throw error;
+      const now = new Date();
+      const payload = referencePayload(cached.data, { now, error: readableError(error) });
+      // Back off after a failed refresh as well.
+      await kvPut(env, DASH_KEY, { cached_at: now.toISOString(), data: payload });
+      return payload;
+    });
+    if (shared) {
+      pending = pending.finally(() => inFlight.delete(env));
+      inFlight.set(env, pending);
+    }
   }
-  const settled = pending.catch(async (error) => {
-    if (!valid) throw error;
-    const now = new Date();
-    const payload = referencePayload(cached.data, { now, error: readableError(error) });
-    // Persist the failed attempt time too: subsequent visits serve a dated
-    // reference immediately and do not hammer the unavailable upstream.
-    await kvPut(env, DASH_KEY, { cached_at: now.toISOString(), data: payload });
-    return payload;
-  }).finally(() => {
-    if (inFlight.get(env) === pending) inFlight.delete(env);
-  });
   if (!force && valid && cached.data.analysis && options.ctx) {
-    options.ctx.waitUntil(settled.catch(() => {}));
+    options.ctx.waitUntil(pending.catch(() => {}));
     return referencePayload(cached.data, { refreshing: true });
   }
-  return await settled;
+  return await pending;
 }

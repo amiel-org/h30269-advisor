@@ -193,6 +193,8 @@ def main() -> None:
 
     report = {
         "version": cfg["version"],
+        "strategy_versions": {"hs300": hs_model.Config.load().version, "h30269": h_bt.load_config()["model_version"]},
+        "execution_basis": "standalone_simulated_paths",
         "sample": {
             "start": records[0]["date"],
             "end": records[-1]["date"],

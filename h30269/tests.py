@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""Verification suite for H30269 V3.2 model and reproducible backtest engine."""
+"""Verification suite for the H30269 model and reproducible backtest engine."""
 from __future__ import annotations
 
 import datetime as dt
@@ -93,11 +93,48 @@ class TestH30269V32Model(unittest.TestCase):
         self.assertEqual(conf["consecutive_closes"], 0)
         self.assertFalse(conf["confirmed"])
 
+    def test_own_120d_gain_gate_blocks_benchmark_driven_overheat(self):
+        """A benchmark crash must not be mistaken for the dividend index overheating."""
+        base = {
+            "relative_zone": "相对过热",
+            "beta_adjusted_spread_pct": 11.9,
+            "target_40d_return_pct": 5.7,
+            "target_120d_return_pct": 5.0,
+            "bond_support": "股债强支撑",
+            "momentum": "转强",
+            "distance_ma250_pct": 5.9,
+            "pe": 8.89,
+            "pe_percentile": 79.9,
+            "beta_consensus": {"consistent": True, "robust_buy": False, "robust_overheat": True},
+            "reduce_confirmation": {
+                "required_closes": 2, "confirmed_closes": 2, "confirmed": True,
+                "core_required_closes": 5, "core_confirmed": False, "intraday_excluded": False,
+            },
+        }
+        blocked = advisor.evaluate_rules(base, {"blockers": [], "warnings": []}, CFG)
+        self.assertEqual(blocked["action_code"], "overheat_protected")
+        self.assertEqual(blocked["execution"]["pct"], 0)
+        self.assertIn("120日", blocked["reason"])
+
+        confirmed = {**base, "target_120d_return_pct": 9.4}
+        allowed = advisor.evaluate_rules(confirmed, {"blockers": [], "warnings": []}, CFG)
+        self.assertEqual(allowed["action_code"], "reduce_tactical_10")
+        self.assertEqual(allowed["execution"]["pct"], 10)
+
+    def test_reduce_confirmation_exposes_the_own_120d_gate(self):
+        rows = load_dataset()
+        tgt = [{"date": _iso_date(r["date"]), "close": r["tr_tgt"]} for r in rows]
+        bm = [{"date": _iso_date(r["date"]), "close": r["tr_bm"]} for r in rows]
+        conf = advisor.compute_reduce_confirmation(tgt, bm, "历史收盘", CFG)
+        self.assertEqual(conf["min_own_120d_return_pct"], CFG["thresholds"]["sell_confirmation"]["target_120d_return_min"])
+        self.assertTrue(all("own_120d_return_pct" in row for row in conf["recent_closes"]))
+
     def test_pe_valuation_gate_blocks_high_percentile_non_extreme_buys(self):
         base_metrics = {
             "relative_zone": "买入",
             "beta_adjusted_spread_pct": -2.5,
             "target_40d_return_pct": -1.0,
+            "target_120d_return_pct": -3.0,
             "bond_support": "股债有支撑",
             "momentum": "中性",
             "distance_ma250_pct": 2.0,

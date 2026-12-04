@@ -60,6 +60,13 @@ class Config:
         self.step = float(ex["step_size"])
         self.buy_confirm = int(ex["buy_confirm_closes"])
         self.sell_confirm = int(ex["sell_confirm_closes"])
+        self.clean_extremes = bool(ex.get("clean_extremes", True))
+        repair = alloc.get("reentry_repair") or {}
+        self.repair_enabled = bool(repair.get("enabled", False))
+        self.repair_min_closes = int(repair.get("min_closes") or 1)
+        self.repair_target_mode = str(repair.get("target") or "min_window")
+        self.repair_flat_threshold = float(repair.get("flat_threshold") or self.deadband)
+        self.window_names = [str(w["name"]) for w in self.windows]
 
     @classmethod
     def load(cls, path=None) -> "Config":
@@ -145,6 +152,44 @@ def percentile_of_history(history: Sequence[float], current: float) -> float:
 
 # Sentinel meaning "windows disagree -> keep the current position".
 HOLD = "HOLD"
+
+
+def window_exposures(detail: dict | None, window_names: Sequence[str]) -> list[float] | None:
+    """Per-window exposures of one signal day, or None when any window is short."""
+    if not detail:
+        return None
+    values: list[float] = []
+    for name in window_names:
+        window = (detail.get("windows") or {}).get(name) or {}
+        exposure = window.get("exposure")
+        if exposure is None:
+            return None
+        values.append(float(exposure))
+    return values or None
+
+
+def repair_target(window_exposures_list: Sequence[float] | None, current_weight: float,
+                  locked_closes: int, cfg: "Config") -> float | None:
+    """Locked-flat repair (config.allocation.reentry_repair).
+
+    Returns the conservative floor when the account sits flat while EVERY window
+    still wants exposure and that state has held for `min_closes` closes.
+    Otherwise None, so the strict consensus keeps governing.
+    """
+    if not cfg.repair_enabled or not window_exposures_list:
+        return None
+    floor = min(window_exposures_list)
+    if floor <= 0.0:
+        return None
+    if current_weight > cfg.repair_flat_threshold + 1e-12:
+        return None
+    if locked_closes < cfg.repair_min_closes:
+        return None
+    if cfg.repair_target_mode == "median_window":
+        ordered = sorted(window_exposures_list)
+        mid = len(ordered) // 2
+        return ordered[mid] if len(ordered) % 2 else (ordered[mid - 1] + ordered[mid]) / 2.0
+    return floor
 
 
 def window_slice(history: Sequence[float], spec: dict) -> Sequence[float]:
@@ -326,6 +371,8 @@ class RunResult:
     exposures: list = field(default_factory=list)
     turnover: float = 0.0
     blocked_days: int = 0
+    locked_days: int = 0
+    repair_days: int = 0
 
 
 def _calendar_days(d0_compact: str, d1_compact: str) -> int:
@@ -345,8 +392,13 @@ def interval_returns(tr_prev: float, tr_curr: float, cal_days: int, cfg: "Config
     return net_eq, cash_ret
 
 
-def run_backtest(series: Series, cfg: "Config", signals=None, lag: int = 1) -> RunResult:
+def run_backtest(series: Series, cfg: "Config", signals=None, lag: int = 1,
+                 details=None) -> RunResult:
     """Signal at close of day t is FILLED at the close of day t+lag."""
+    # Per-window exposures are always needed: the locked-flat counter is a
+    # diagnostic of the defect and must be reported even when the repair is off.
+    if details is None:
+        details = build_signal_detail(series, cfg)
     sig = signals if signals is not None else build_signals(series, cfg)
     n = len(series)
     first = next((i for i, s in enumerate(sig) if s is not None), None)
@@ -356,6 +408,7 @@ def run_backtest(series: Series, cfg: "Config", signals=None, lag: int = 1) -> R
     account = Account()
     result = RunResult(curve=[(series.dates[first], 1.0)], exposures=[0.0])
     prev_target, streak = None, 0
+    locked_closes = 0
 
     for i in range(first + 1, n):
         # ---- (1) earn the interval (i-1, i] with the weight held entering it ---- #
@@ -368,6 +421,24 @@ def run_backtest(series: Series, cfg: "Config", signals=None, lag: int = 1) -> R
         desired = sig[src] if src >= first else None
         if desired == HOLD:
             desired = None
+
+        # ---- (2b) locked-flat repair: HOLD freezes the position even when the ---- #
+        # ----      account sits below every window's target.                  ---- #
+        weights = (window_exposures(details[src], cfg.window_names)
+                   if details is not None and src >= first else None)
+        if (weights is not None
+                and account.weight <= cfg.repair_flat_threshold + 1e-12
+                and min(weights) > 0.0):
+            locked_closes += 1
+            result.locked_days += 1
+        else:
+            locked_closes = 0
+        if desired is None:
+            repaired = repair_target(weights, account.weight, locked_closes, cfg)
+            if repaired is not None:
+                desired = repaired
+                result.repair_days += 1
+
         if desired is None:
             prev_target, streak = None, 0
         elif desired == prev_target:
@@ -379,11 +450,17 @@ def run_backtest(series: Series, cfg: "Config", signals=None, lag: int = 1) -> R
         if prev_target is not None:
             gap = prev_target - account.weight
             needed = cfg.sell_confirm if gap < 0 else cfg.buy_confirm
-            if streak >= needed and abs(gap) > cfg.deadband + 1e-9:
+            extreme = cfg.clean_extremes and prev_target in (0.0, 1.0)
+            allowed = abs(gap) > cfg.deadband + 1e-9 or (extreme and abs(gap) > 1e-9)
+            if streak >= needed and allowed:
                 nav_before = account.nav
                 weight_before = account.weight
-                move = cfg.step if gap > 0 else -cfg.step
-                intend = weight_before + (move if abs(gap) > cfg.step else gap)
+                if extreme and abs(gap) <= cfg.step + 1e-9:
+                    # land exactly on the extreme instead of leaving an uncleanable stub
+                    intend = prev_target
+                else:
+                    move = cfg.step if gap > 0 else -cfg.step
+                    intend = weight_before + (move if abs(gap) > cfg.step else gap)
                 intend = max(0.0, min(1.0, intend))
                 _, traded = account.rebalance_to(intend, cfg.fee)
                 result.turnover += traded

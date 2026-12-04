@@ -148,7 +148,7 @@ async function assetFetch(request) {
   }
 }
 
-const env = { H30269_KV: kv, ASSETS: { fetch: assetFetch } };
+const env = { H30269_KV: kv, ASSETS: { fetch: assetFetch }, HS300_SHARE_REFRESH: true };
 
 function requestContext() {
   return {

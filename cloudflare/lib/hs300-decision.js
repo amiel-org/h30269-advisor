@@ -23,6 +23,7 @@ export function confirmationState(signals, cfg = DEFAULT_CONFIG) {
     sell_confirmed: closes >= cfg.execution.sell_confirm_closes,
     step_size: cfg.execution.step_size,
     deadband: cfg.execution.deadband,
+    clean_extremes: cfg.execution.clean_extremes === true,
     timing: cfg.execution.timing,
     actual_position_known: false,
   };
