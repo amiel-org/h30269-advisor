@@ -1226,6 +1226,13 @@ async function handleRequest(request, env, ctx) {
   }
   if (url.pathname.startsWith("/api/")) return jsonResponse({ ok: false, error: "接口不存在" }, 404);
   if (url.pathname === "/favicon.ico") return new Response(null, { status: 204 });
+  // The redesigned decision desk replaces the legacy portfolio page; it stays reachable for rollback.
+  if (url.pathname === "/portfolio" || url.pathname === "/portfolio/" || url.pathname === "/desk") {
+    return env.ASSETS.fetch(new Request(new URL("/static/v2/portfolio.html", request.url), request));
+  }
+  if (url.pathname === "/portfolio-legacy") {
+    return env.ASSETS.fetch(new Request(new URL("/portfolio.html", request.url), request));
+  }
   return env.ASSETS.fetch(request);
 }
 

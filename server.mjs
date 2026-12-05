@@ -126,7 +126,8 @@ async function assetFetch(request) {
   let relative = decodeURIComponent(url.pathname);
   if (relative === "/" || relative === "") relative = "/index.html";
   else if (relative === "/hs300" || relative === "/hs300/") relative = "/hs300.html";
-  else if (relative === "/portfolio" || relative === "/portfolio/") relative = "/portfolio.html";
+  else if (relative === "/portfolio" || relative === "/portfolio/" || relative === "/desk") relative = "/static/v2/portfolio.html";
+  else if (relative === "/portfolio-legacy") relative = "/portfolio.html";
   const target = path.resolve(ASSET_DIR, `.${relative}`);
   if (target !== ASSET_DIR && !target.startsWith(`${ASSET_DIR}${path.sep}`)) {
     return new Response("Forbidden", { status: 403 });
