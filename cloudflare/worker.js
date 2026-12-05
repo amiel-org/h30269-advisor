@@ -1233,6 +1233,16 @@ async function handleRequest(request, env, ctx) {
   if (url.pathname === "/portfolio-legacy") {
     return env.ASSETS.fetch(new Request(new URL("/portfolio.html", request.url), request));
   }
+  if (url.pathname === "/" || url.pathname === "/hs300" || url.pathname === "/hs300/") {
+    const page = url.pathname === "/" ? "/static/v2/dividend.html" : "/static/v2/hs300.html";
+    return env.ASSETS.fetch(new Request(new URL(page, request.url), request));
+  }
+  if (url.pathname === "/dividend-legacy") {
+    return env.ASSETS.fetch(new Request(new URL("/index.html", request.url), request));
+  }
+  if (url.pathname === "/hs300-legacy") {
+    return env.ASSETS.fetch(new Request(new URL("/hs300.html", request.url), request));
+  }
   return env.ASSETS.fetch(request);
 }
 

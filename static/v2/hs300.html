@@ -1,0 +1,172 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="color-scheme" content="light">
+<title>沪深300 · 决策台</title>
+<link rel="stylesheet" href="/static/v2/tokens.css">
+<link rel="stylesheet" href="/static/v2/app.css">
+</head>
+<body>
+<div class="ambient" aria-hidden="true">
+  <i class="a1"></i><i class="a2"></i><i class="a3"></i><i class="a4"></i>
+  <svg class="curve" viewBox="0 0 1440 420" preserveAspectRatio="none">
+    <defs>
+      <linearGradient id="curveFill" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#2f5ec4" stop-opacity=".22"/><stop offset="1" stop-color="#2f5ec4" stop-opacity="0"/></linearGradient>
+      <linearGradient id="curveLine" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#2f5ec4" stop-opacity=".12"/><stop offset=".55" stop-color="#2f5ec4" stop-opacity=".5"/><stop offset="1" stop-color="#c8323a" stop-opacity=".34"/></linearGradient>
+    </defs>
+    <path d="M0 300C120 270 200 210 320 232S520 300 640 246 860 140 1000 182 1240 250 1440 160L1440 420 0 420Z" fill="url(#curveFill)"/>
+    <path d="M0 300C120 270 200 210 320 232S520 300 640 246 860 140 1000 182 1240 250 1440 160" fill="none" stroke="url(#curveLine)" stroke-width="2.5"/>
+    <path d="M0 334C160 322 300 292 460 302S760 262 940 242 1240 232 1440 212" fill="none" stroke="#b87514" stroke-opacity=".26" stroke-width="2" stroke-dasharray="6 9"/>
+  </svg>
+  <div class="dots"></div>
+  <div class="bokeh"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div>
+  <div class="grain"></div>
+</div>
+
+<header class="topbar">
+  <div class="brand"><span class="mark" aria-hidden="true"></span><strong>沪深300 · 红利低波</strong><span class="sub">决策台</span></div>
+  <nav class="tabs" aria-label="页面">
+    <a href="/portfolio">双资产总池</a>
+    <a href="/hs300" aria-current="page">沪深300</a>
+    <a href="/">红利低波</a>
+  </nav>
+  <div class="status">
+    <span class="dot" aria-hidden="true"></span>
+    <span class="txt" id="statusText">加载中</span>
+    <button class="btn ghost sm" id="festiveBtn" type="button" aria-pressed="true">喜庆</button>
+    <button class="btn ghost sm" id="refresh" type="button">刷新</button>
+  </div>
+</header>
+
+<main class="page">
+  <section class="grid">
+    <article class="action glass" id="action" data-state="empty" data-view="close">
+      <div class="action-head">
+        <div class="view" role="tablist" aria-label="决策口径">
+          <button type="button" role="tab" data-view="close" aria-selected="true">收盘决策</button>
+          <button type="button" role="tab" data-view="live" aria-selected="false" disabled>盘中参考</button>
+        </div>
+        <span class="chip" id="chip">待填仓位</span>
+      </div>
+      <p class="eyebrow" id="eyebrow">今日动作</p>
+      <h1 class="headline" id="headline" aria-live="polite">
+        <span class="what" id="what">填入仓位，给出今日动作</span>
+        <span class="amount num" id="amount" hidden></span>
+        <span class="unit" id="unit" hidden>元</span>
+      </h1>
+      <p class="sub" id="sub"></p>
+      <div class="bars" id="bars" hidden>
+        <div class="bar-row"><span class="bar-label">当前</span><div class="bar" id="barNow"><i class="hs"></i><i class="cash"></i></div><span class="bar-val num" id="nowCash"></span></div>
+        <div class="bar-row"><span class="bar-label">调整后</span><div class="bar" id="barAfter"><i class="hs"></i><i class="cash"></i></div><span class="bar-val num" id="afterCash"></span></div>
+        <ul class="legend"><li><b style="background:var(--asset-hs)"></b>沪深300 <span class="num" id="lgHs"></span></li><li><b style="background:var(--asset-cash)"></b>现金</li></ul>
+      </div>
+      <ol class="reasons" id="reasons"></ol>
+      <div class="action-row" id="actionRow" hidden>
+        <button class="btn primary" id="execBtn" type="button">我已执行</button>
+      </div>
+      <form class="exec" id="exec" hidden>
+        <h3>记录实际执行</h3>
+        <p class="hint">系统建议只是参考，按你实际成交的金额填写。</p>
+        <div id="execRows"></div>
+        <div class="exec-actions">
+          <button class="btn primary" type="submit">确认执行</button>
+          <button class="btn ghost" id="execCancel" type="button">取消</button>
+        </div>
+      </form>
+      <p class="last-exec" id="lastExec" hidden></p>
+      <img class="festive caishen" src="/static/v2/assets/caishen.png" alt="" aria-hidden="true">
+    </article>
+
+    <aside class="position glass" id="position">
+      <header><h2>我的沪深300仓位</h2><span class="meta" id="lastChange"></span></header>
+      <p class="hint">以沪深300策略资金池为分母。两只指数合在一起看，请用「双资产总池」。</p>
+      <form class="fields" id="form" autocomplete="off">
+        <label><span>当前仓位</span><div class="field"><input id="inPos" inputmode="decimal" placeholder="0"><i>%</i></div></label>
+        <label><span>策略资金池金额 <em>可留空</em></span><div class="field"><input id="inBudget" inputmode="decimal" placeholder="可留空"><i>元</i></div></label>
+      </form>
+      <div class="log">
+        <h3>执行记录</h3>
+        <ul id="execLog"></ul>
+        <button class="link" id="clearLog" type="button">清空记录</button>
+      </div>
+      <p class="foot">输入和执行记录只保存在本机浏览器。</p>
+      <div class="festive tree-box" aria-hidden="true">
+        <div class="coins" id="coins"><i></i><i></i><i></i><i></i><i></i><i></i></div>
+        <svg class="tree" viewBox="0 0 120 150">
+          <g class="sway">
+            <path d="M60 114C57 98 63 86 60 66" fill="none" stroke="#7a5234" stroke-width="5" stroke-linecap="round"/>
+            <circle cx="60" cy="50" r="27" fill="#1f7a5a"/><circle cx="37" cy="60" r="19" fill="#238a66"/><circle cx="83" cy="60" r="19" fill="#1b6d50"/>
+            <circle cx="49" cy="32" r="17" fill="#2a9a72"/><circle cx="72" cy="33" r="16" fill="#238a66"/><circle cx="60" cy="46" r="10" fill="#3bb287" opacity=".55"/>
+            <g class="coin c1"><path d="M40 70v8" stroke="#a8791a" stroke-width="1.2"/><circle cx="40" cy="84" r="7" fill="#d8a72a"/><rect x="37.4" y="81.4" width="5.2" height="5.2" rx="1" fill="#a8791a"/></g>
+            <g class="coin c2"><path d="M80 70v10" stroke="#a8791a" stroke-width="1.2"/><circle cx="80" cy="86" r="7" fill="#e0b23a"/><rect x="77.4" y="83.4" width="5.2" height="5.2" rx="1" fill="#a8791a"/></g>
+            <g class="coin c3"><path d="M60 64v6" stroke="#a8791a" stroke-width="1.2"/><circle cx="60" cy="76" r="6" fill="#d8a72a"/><rect x="57.8" y="73.8" width="4.4" height="4.4" rx="1" fill="#a8791a"/></g>
+            <circle class="glint" cx="77" cy="82" r="2.2" fill="#fff7d6"/>
+          </g>
+          <path d="M38 114h44l-5 28H43z" fill="#c8323a"/><rect x="33" y="107" width="54" height="10" rx="5" fill="#d8a72a"/>
+          <path d="M44 122h32" stroke="#a8222a" stroke-width="2" stroke-linecap="round" opacity=".6"/>
+        </svg>
+      </div>
+    </aside>
+  </section>
+
+  <section class="evidence one-col">
+    <article class="engine glass reveal">
+      <header><h2>行情与均线</h2><span class="ver num" id="chartVer"></span>
+        <div class="chart-tools seg" role="group" aria-label="区间">
+          <button type="button" data-range="66">3月</button><button type="button" data-range="132" aria-selected="true">6月</button><button type="button" data-range="250">1年</button>
+        </div>
+      </header>
+      <div class="chart-box" id="chart"></div>
+      <p class="note" id="chartNote"></p>
+      <div class="ma-row" id="maRow"></div>
+    </article>
+  </section>
+
+  <section class="evidence">
+    <article class="engine glass reveal">
+      <header><h2>三窗口与阶梯</h2><span class="ver num" id="winVer"></span></header>
+      <div class="wins" id="hsWins"></div>
+      <div class="ladder">
+        <h3>PE 分位阶梯 · 你现在在这一档</h3>
+        <div class="rungs" id="rungs"><span class="marker" id="marker"></span></div>
+      </div>
+    </article>
+    <article class="engine glass reveal">
+      <header><h2>下一步在哪里</h2><span class="ver">观察线，不是限价单</span></header>
+      <div class="levels" id="levels"></div>
+      <h3 class="subhead">当前测算 / 正式收盘</h3>
+      <div class="table-wrap"><table id="compare"></table></div>
+    </article>
+  </section>
+
+  <section class="evidence">
+    <article class="engine glass reveal">
+      <header><h2>ETF 资金观察</h2><span class="ver num" id="flowsAsOf"></span></header>
+      <dl class="facts" id="flowFacts"></dl>
+      <div class="flow-reading" id="flowReading"><b>加载中</b></div>
+      <div class="spark" id="flowSpark"></div>
+      <p class="note" id="flowNote"></p>
+    </article>
+    <article class="engine glass reveal">
+      <header><h2>历史表现与回补</h2><span class="ver num" id="histRange"></span></header>
+      <div class="seg" role="tablist" aria-label="明细">
+        <button type="button" role="tab" aria-selected="true" data-tab="history">历史表现</button>
+        <button type="button" role="tab" aria-selected="false" data-tab="repair">回补状态</button>
+      </div>
+      <div id="tab-history" role="tabpanel"><div class="tiles" id="histTiles"></div><p class="note" id="histNote"></p></div>
+      <div id="tab-repair" role="tabpanel" hidden><dl class="facts" id="repairFacts"></dl><p class="note" id="repairNote"></p></div>
+    </article>
+  </section>
+</main>
+
+<div class="mobilebar glass" id="mobilebar">
+  <div><span class="mb-label">今日动作</span><strong id="mbText">填入仓位</strong></div>
+  <button class="btn primary sm" id="mbBtn" type="button">填仓位</button>
+</div>
+<div class="toast" id="toast" role="status" aria-live="polite"></div>
+<script src="/static/vendor/lightweight-charts.standalone.production.js"></script>
+<script type="module" src="/static/v2/hs300.js"></script>
+</body>
+</html>

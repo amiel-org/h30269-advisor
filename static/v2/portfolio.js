@@ -280,7 +280,7 @@ function renderExecLog() {
     return `${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
   };
   const describe = (entry) => entry.items
-    .map((x) => `${ASSET[x.asset]} ${x.amount >= 0 ? "买入" : "卖出"} ${money(Math.abs(x.amount))} 元`)
+    .map((x) => `${ASSET[x.asset]} ${x.amount >= 0 ? "买入" : "卖出"} ${money(Math.abs(x.amount))} 元${Math.abs(Math.abs(x.amount) - Math.abs(x.suggested_amount ?? x.amount)) >= 1 ? `（建议 ${money(Math.abs(x.suggested_amount))}）` : ""}`)
     .join("，");
   $("#execLog").replaceChildren(...(list.length
     ? list.slice(-5).reverse().map((entry) => h("li", {}, h("span", { text: stamp(entry.t) }),
@@ -420,60 +420,87 @@ async function load({ announce = false } = {}) {
   }
 }
 
+function execSheet(r) {
+  const rows = r.moves.map((m) => {
+    const buttons = [["buy", "买入"], ["sell", "卖出"]].map(([dir, label]) => h("button", {
+      type: "button", "data-dir": dir, "aria-pressed": String((m.move > 0 ? "buy" : "sell") === dir), text: label }));
+    const input = h("input", { class: "exec-amount", inputmode: "decimal", placeholder: "实际成交金额" });
+    const row = h("div", { class: "exec-row", "data-asset": m.asset },
+      h("div", { class: "exec-what" }, h("b", { text: m.name }),
+        h("span", { text: `${state.mode === "live" ? "盘中参考" : "系统建议"} ${m.move > 0 ? "买入" : "卖出"} ${money(Math.abs(m.amount))} 元` })),
+      h("div", { class: "exec-controls" }, h("div", { class: "seg dir-seg", role: "group", "aria-label": "方向" }, buttons),
+        h("div", { class: "field" }, input, h("i", { text: "元" }))));
+    for (const button of buttons) {
+      button.addEventListener("click", () => {
+        for (const other of buttons) other.setAttribute("aria-pressed", String(other === button));
+        update();
+      });
+    }
+    input.addEventListener("input", update);
+    return row;
+  });
+  const summary = h("p", { class: "exec-amt num" });
+  $("#execRows").replaceChildren(...rows, summary);
+  function readNext() {
+    const next = { ...r.v };
+    for (const row of rows) {
+      const asset = row.dataset.asset;
+      const key = asset === "hs300" ? "hs" : "div";
+      const dir = row.querySelector("[aria-pressed=true]").dataset.dir;
+      const amount = Number(row.querySelector(".exec-amount").value);
+      if (!Number.isFinite(amount) || amount <= 0) return { pending: true };
+      const sign = dir === "buy" ? 1 : -1;
+      if (sign < 0 && amount > next[key]) return { error: `${ASSET[asset]}卖出金额超过当前持仓` };
+      next[key] += sign * amount;
+      next.cash -= sign * amount;
+      if (asset === "h30269" && sign < 0) next.tac = Math.max(0, Math.min(next.div, next.tac - amount));
+    }
+    if (next.cash < 0) return { error: "现金不足，请检查金额" };
+    return { next };
+  }
+  function update() {
+    const state_ = readNext();
+    summary.textContent = state_.pending ? "填入每笔实际成交金额后，这里显示执行后的结构。"
+      : state_.error || `执行后 沪深300 ${pct(state_.next.hs / r.total)} · 红利低波 ${pct(state_.next.div / r.total)} · 现金 ${pct(state_.next.cash / r.total)}`;
+  }
+  update();
+  return { rows, readNext };
+}
+
 function openExec() {
   const data = dataFor(state.mode);
   const r = compute(data);
   if (!r.ok || !r.moves.length) return;
-  const rows = r.moves.map((m) => {
-    const input = h("input", { class: "exec-pct", inputmode: "decimal", value: (m.after * 100).toFixed(2) });
-    const amount = h("p", { class: "exec-amt num" });
-    const update = () => {
-      const value = Number(input.value);
-      amount.textContent = Number.isFinite(value) && value >= 0 && value <= 100
-        ? `对应 ${value >= m.before * 100 ? "买入" : "卖出"} ${money(Math.abs(value / 100 * r.total - m.beforeAmount))} 元`
-        : "请输入 0–100 的数字";
-    };
-    input.addEventListener("input", update);
-    update();
-    return h("div", { class: "exec-row", "data-asset": m.asset },
-      h("div", { class: "exec-what" }, h("b", { text: m.name }),
-        h("span", { text: `${state.mode === "live" ? "盘中参考" : "系统建议"} ${m.move > 0 ? "买入" : "卖出"} ${money(Math.abs(m.amount))} 元，执行后 ${pct(m.after, 2)}` })),
-      h("label", {}, h("span", { text: "执行后占总池" }), h("div", { class: "field" }, input, h("i", { text: "%" }))),
-      amount);
-  });
-  $("#execRows").replaceChildren(...rows);
+  state.sheet = execSheet(r);
   $("#exec").hidden = false;
   $("#actionRow").hidden = true;
-  rows[0].querySelector("input").focus();
+  state.sheet.rows[0].querySelector(".exec-amount").focus();
 }
 
 function recordExecution() {
   const data = dataFor(state.mode);
   const r = compute(data);
-  if (!r.ok) return;
-  const rows = $$(".exec-row").map((row) => ({ asset: row.dataset.asset, value: Number(row.querySelector("input").value) }));
-  if (rows.some((x) => !Number.isFinite(x.value) || x.value < 0 || x.value > 100)) {
-    toast("执行后占比请填 0–100");
+  if (!r.ok || !state.sheet) return;
+  const result = state.sheet.readNext();
+  if (result.pending) {
+    toast("先填实际成交金额");
     return;
   }
-  const next = { ...r.v };
-  const items = rows.map(({ asset, value }) => {
-    const m = r.moves.find((x) => x.asset === asset);
-    next[m.key] = Math.round(value / 100 * r.total);
-    return { asset, mode: state.mode, suggested_pct: m.after, actual_pct: value / 100, amount: next[m.key] - m.beforeAmount };
+  if (result.error) {
+    toast(result.error);
+    return;
+  }
+  const next = result.next;
+  const items = r.moves.map((m) => {
+    const row = state.sheet.rows.find((x) => x.dataset.asset === m.asset);
+    const sign = row.querySelector("[aria-pressed=true]").dataset.dir === "buy" ? 1 : -1;
+    return { asset: m.asset, mode: state.mode, suggested_amount: m.amount, amount: sign * Number(row.querySelector(".exec-amount").value) };
   });
-  if (next.hs + next.div > r.total) {
-    toast("两项持仓合计超过总资金池，请检查");
-    return;
-  }
-  for (const item of items) {
-    if (item.asset === "h30269" && item.amount < 0) next.tac = Math.max(0, Math.min(next.div, next.tac + item.amount));
-  }
   next.tac = Math.min(next.tac, next.div);
-  next.cash = r.total - next.hs - next.div;
   const list = store.get(KEYS.exec, []);
   list.push({ t: Date.now(), total: r.total, before: r.v, after: next, items });
   store.set(KEYS.exec, list.slice(-60));
+  state.sheet = null;
   writeInputs(next);
   saveInputs();
   render();
@@ -509,17 +536,6 @@ for (const button of $$(".mode [data-mode]")) {
 $("#execBtn").addEventListener("click", openExec);
 $("#execCancel").addEventListener("click", () => { $("#exec").hidden = true; render(); });
 $("#exec").addEventListener("submit", (event) => { event.preventDefault(); recordExecution(); });
-$("#copyBtn").addEventListener("click", async () => {
-  const r = compute(dataFor(state.mode));
-  if (!r.ok || !r.moves.length) return;
-  const text = r.moves.map((m) => `${m.name} ${m.move > 0 ? "买入" : "卖出"} ${money(Math.abs(m.amount))} 元`).join("；");
-  try {
-    await navigator.clipboard.writeText(text);
-    toast(`已复制：${text}`);
-  } catch {
-    toast(text);
-  }
-});
 $("#clearLog").addEventListener("click", () => { store.set(KEYS.exec, []); render(); toast("执行记录已清空"); });
 $("#refresh").addEventListener("click", () => load({ announce: true }));
 $("#mbBtn").addEventListener("click", () => {

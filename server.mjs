@@ -124,8 +124,10 @@ async function assetFetch(request) {
   if (!["GET", "HEAD"].includes(request.method)) return new Response("Method Not Allowed", { status: 405 });
   const url = new URL(request.url);
   let relative = decodeURIComponent(url.pathname);
-  if (relative === "/" || relative === "") relative = "/index.html";
-  else if (relative === "/hs300" || relative === "/hs300/") relative = "/hs300.html";
+  if (relative === "/" || relative === "") relative = "/static/v2/dividend.html";
+  else if (relative === "/hs300" || relative === "/hs300/") relative = "/static/v2/hs300.html";
+  else if (relative === "/dividend-legacy") relative = "/index.html";
+  else if (relative === "/hs300-legacy") relative = "/hs300.html";
   else if (relative === "/portfolio" || relative === "/portfolio/" || relative === "/desk") relative = "/static/v2/portfolio.html";
   else if (relative === "/portfolio-legacy") relative = "/portfolio.html";
   const target = path.resolve(ASSET_DIR, `.${relative}`);
