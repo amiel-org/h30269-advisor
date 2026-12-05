@@ -1,0 +1,384 @@
+import { calculatePortfolioPosition } from "/static/portfolio-position.js";
+import { roll, viewTransition, toast, reveal } from "/static/v2/motion.js";
+import { initFestive } from "/static/v2/festive.js";
+
+const festive = initFestive();
+
+const $ = (s, r = document) => r.querySelector(s);
+const $$ = (s, r = document) => [...r.querySelectorAll(s)];
+const h = (tag, props = {}, ...kids) => {
+  const node = document.createElement(tag);
+  for (const [key, value] of Object.entries(props)) {
+    if (key === "class") node.className = value;
+    else if (key === "text") node.textContent = value;
+    else node.setAttribute(key, value);
+  }
+  node.append(...kids.flat().filter((kid) => kid !== null && kid !== undefined));
+  return node;
+};
+const money = (n) => new Intl.NumberFormat("zh-CN", { maximumFractionDigits: 0 }).format(Math.round(n));
+const pct = (v, d = 1) => `${(v * 100).toFixed(d)}%`;
+const pad = (n) => String(n).padStart(2, "0");
+const day = (s) => (s && s.length === 8 ? `${s.slice(0, 4)}-${s.slice(4, 6)}-${s.slice(6, 8)}` : s);
+const ASSET = { hs300: "沪深300", h30269: "红利低波" };
+
+// Rules mirrored from the repository configuration so the prototype stays honest.
+const LADDER = [
+  { min: 70, exposure: 0 }, { min: 60, exposure: 0.125 }, { min: 50, exposure: 0.375 },
+  { min: 40, exposure: 0.625 }, { min: 30, exposure: 0.875 }, { min: 0, exposure: 1 },
+]; // hs300/config.json allocation.pe_ladder
+const COOLDOWN_SESSIONS = 5; // portfolio/config.json rebalance.cooldown_trading_days
+const WINDOW_LABEL = { full: "全历史", "10y": "近10年", "5y": "近5年" };
+
+const KEYS = { hs: "v2.hs300", div: "v2.h30269", cash: "v2.cash", tac: "v2.divTac", exec: "v2.executions", festive: "v2.festive" };
+const store = {
+  get(key, fallback) {
+    try {
+      const raw = localStorage.getItem(key);
+      return raw === null ? fallback : JSON.parse(raw);
+    } catch {
+      return fallback;
+    }
+  },
+  set(key, value) {
+    try { localStorage.setItem(key, JSON.stringify(value)); } catch {}
+  },
+};
+
+const data = await (await fetch("/static/v2/fixtures/portfolio-dashboard.json")).json();
+const hs = data.sleeves.hs300;
+const dv = data.sleeves.h30269;
+const inputs = { hs: $("#inHs"), div: $("#inDiv"), cash: $("#inCash"), tac: $("#inTac") };
+
+const readInputs = () => Object.fromEntries(Object.entries(inputs)
+  .map(([key, el]) => [key, el.value.trim() === "" ? 0 : Number(el.value)]));
+const writeInputs = (values) => {
+  for (const [key, el] of Object.entries(inputs)) el.value = values[key] ? String(Math.round(values[key])) : "";
+};
+const saveInputs = () => {
+  const v = readInputs();
+  for (const key of Object.keys(inputs)) store.set(KEYS[key], v[key]);
+};
+for (const [key, el] of Object.entries(inputs)) {
+  const saved = store.get(KEYS[key], 0);
+  if (saved) el.value = String(saved);
+}
+
+function sessionsSince(t) {
+  const start = new Date(t);
+  const end = new Date();
+  start.setHours(0, 0, 0, 0);
+  end.setHours(0, 0, 0, 0);
+  let n = 0;
+  for (const d = new Date(start); d < end; d.setDate(d.getDate() + 1)) {
+    const weekday = d.getDay();
+    if (weekday >= 1 && weekday <= 5) n += 1;
+  }
+  return n;
+}
+
+function compute() {
+  const v = readInputs();
+  const total = v.hs + v.div + v.cash;
+  if (![v.hs, v.div, v.cash, v.tac].every((n) => Number.isFinite(n) && n >= 0)) {
+    return { ok: false, why: "金额请填不小于 0 的数字。", v, total };
+  }
+  if (!(total > 0)) return { ok: false, empty: true, v, total };
+  if (v.tac > v.div) return { ok: false, why: "红利战术仓不能大于红利总持仓。", v, total };
+  const plan = calculatePortfolioPosition(data, v.hs / total * 100, v.div / total * 100, String(total),
+    { divTacticalPctText: v.tac ? String(v.tac / total * 100) : "" });
+  if (!plan.valid) return { ok: false, why: plan.reason, v, total };
+  const moves = [["hs300", "hs"], ["h30269", "div"]]
+    .map(([asset, key]) => ({ asset, key, name: ASSET[asset], move: plan.moves[asset], amount: plan.amounts[key === "hs" ? "moveHs" : "moveDiv"],
+      before: plan.current[asset], after: plan.after[asset], beforeAmount: v[key] }))
+    .filter((m) => Math.abs(m.move) > 1e-9);
+  return { ok: true, plan, v, total, moves };
+}
+
+function signalLine() {
+  const rep = hs.reentry_repair || {};
+  const hsText = rep.ready
+    ? `沪深300 仓位不超过 ${pct(rep.flat_threshold, 0)} 时可补首档至 ${pct(rep.target_exposure)}`
+    : hs.agreed ? `沪深300 目标 ${pct(hs.consensus_exposure)}` : "沪深300 三窗口分歧，维持现仓";
+  return `按 ${day(hs.as_of)} 收盘：${hsText}；红利低波 ${dv.decision}。`;
+}
+
+function cooldownNote(asset, direction) {
+  const list = store.get(KEYS.exec, []);
+  for (let i = list.length - 1; i >= 0; i -= 1) {
+    const item = list[i].items.find((x) => x.asset === asset);
+    if (!item) continue;
+    const sessions = sessionsSince(list[i].t);
+    return Math.sign(item.amount) === direction && sessions < COOLDOWN_SESSIONS ? sessions : null;
+  }
+  return null;
+}
+
+function buildReasons(r) {
+  const rep = hs.reentry_repair || {};
+  const items = [];
+  if (!hs.available || hs.can_decide !== true) items.push({ n: 1, name: "沪深300", text: "数据待核验，暂不生成动作。" });
+  else if (r.ok && r.moves.some((m) => m.asset === "hs300" && m.move > 0) && !hs.agreed) {
+    items.push({ n: 1, name: "沪深300", text: `三个窗口连续 ${rep.floor_positive_closes} 个收盘日都支持持仓，最保守窗口给 ${pct(rep.target_exposure)}；你的仓位在 ${pct(rep.flat_threshold, 0)} 以内，所以补首档。` });
+  } else if (hs.agreed) items.push({ n: 1, name: "沪深300", text: `三窗口一致，目标 ${pct(hs.consensus_exposure)}。` });
+  else items.push({ n: 1, name: "沪深300", text: `三窗口分歧（${pct(hs.window_min)}～${pct(hs.window_max)}），维持现仓。` });
+  if (dv.blocked) items.push({ n: 2, name: "红利低波", text: `数据待核验（${(dv.blockers || []).join("；")}）。` });
+  else items.push({ n: 2, name: "红利低波", text: `${dv.decision}。${dv.reason || ""}` });
+  if (r.ok) {
+    const p = r.plan;
+    items.push({ n: 3, name: "现金", text: `调整后 ${pct(p.after.cash)}，${p.after.cash >= 0.1 - 1e-9 ? "守住 10% 底线" : "低于 10% 底线，请复核"}。${p.capTrimmed ? "买入额度已按现金底线压缩。" : ""}` });
+    for (const m of r.moves) {
+      const sessions = cooldownNote(m.asset, Math.sign(m.move));
+      if (sessions !== null) items.push({ n: "!", warn: true, name: "冷却提醒", text: `${m.name}距上次同向执行只有 ${sessions} 个交易日，建议等满 ${COOLDOWN_SESSIONS} 个再动。` });
+    }
+  } else items.push({ n: 3, name: "现金", text: "填入后检查是否守住 10% 底线。" });
+  return items;
+}
+
+function setBar(bar, w) {
+  bar.querySelector(".hs").style.width = pct(w.hs300);
+  bar.querySelector(".dv").style.width = pct(w.h30269);
+  bar.querySelector(".cash").style.width = pct(w.cash);
+}
+
+function renderAction(r) {
+  let state = "empty";
+  let what = "填入仓位，给出今日动作";
+  let chip = "待填仓位";
+  let amount = null;
+  let sub = signalLine();
+  if (!r.ok && !r.empty) {
+    state = "error";
+    what = "仓位数字有误";
+    chip = "请检查";
+    sub = r.why;
+  } else if (r.ok && !r.moves.length) {
+    const p = r.plan;
+    state = "hold";
+    what = "今天不动";
+    chip = "维持现仓";
+    sub = `沪深300 ${pct(p.current.hs300)} · 红利低波 ${pct(p.current.h30269)} · 现金 ${pct(p.current.cash)}`;
+  } else if (r.ok) {
+    const p = r.plan;
+    const m = r.moves[0];
+    state = m.move > 0 ? "buy" : "sell";
+    chip = "可执行";
+    what = `${m.name} ${m.move > 0 ? "买入" : "卖出"}`;
+    amount = Math.abs(m.amount);
+    const rest = r.moves.slice(1).map((x) => `${x.name} ${x.move > 0 ? "买入" : "卖出"} ${money(Math.abs(x.amount))} 元`).join("；");
+    sub = `调整后 沪深300 ${pct(p.after.hs300)} · 红利低波 ${pct(p.after.h30269)} · 现金 ${pct(p.after.cash)}${rest ? `；同时 ${rest}` : ""}`;
+  }
+  $("#action").dataset.state = state;
+  $("#chip").textContent = chip;
+  $("#what").textContent = what;
+  $("#amount").hidden = $("#unit").hidden = amount === null;
+  if (amount !== null) roll($("#amount"), amount, { format: money });
+  $("#sub").textContent = sub;
+  $("#bars").hidden = !r.ok;
+  if (r.ok) {
+    setBar($("#barNow"), r.plan.current);
+    setBar($("#barAfter"), r.plan.after);
+    $("#nowCash").textContent = pct(r.plan.current.cash);
+    $("#afterCash").textContent = pct(r.plan.after.cash);
+    $("#lgHs").textContent = `${pct(r.plan.current.hs300)} → ${pct(r.plan.after.hs300)}`;
+    $("#lgDv").textContent = `${pct(r.plan.current.h30269)} → ${pct(r.plan.after.h30269)}`;
+  }
+  $("#reasons").replaceChildren(...buildReasons(r).map((item) => h("li", { class: item.warn ? "warn" : null },
+    h("span", { class: "ico", text: String(item.n) }),
+    h("div", {}, h("b", { text: item.name }), `：${item.text}`))));
+  $("#actionRow").hidden = !(r.ok && r.moves.length);
+  $("#exec").hidden = true;
+  $("#mbText").textContent = amount === null ? what : `${what} ${money(amount)} 元`;
+}
+
+function renderExecLog() {
+  const list = store.get(KEYS.exec, []);
+  const stamp = (t) => {
+    const d = new Date(t);
+    return `${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+  };
+  const describe = (entry) => entry.items
+    .map((x) => `${ASSET[x.asset]} ${x.amount >= 0 ? "买入" : "卖出"} ${money(Math.abs(x.amount))} 元`)
+    .join("，");
+  $("#execLog").replaceChildren(...(list.length
+    ? list.slice(-5).reverse().map((entry) => h("li", {}, h("span", { text: stamp(entry.t) }),
+      h("span", { class: "num", text: describe(entry) })))
+    : [h("li", {}, h("span", { text: "还没有执行记录" }))]));
+  const last = list.at(-1);
+  $("#lastChange").textContent = last ? `上次执行：${sessionsSince(last.t) === 0 ? "今天" : `${sessionsSince(last.t)} 个交易日前`}` : "";
+  const line = $("#lastExec");
+  line.hidden = !last;
+  if (last) {
+    line.replaceChildren(h("span", { text: `已记录 ${stamp(last.t)} ${describe(last)}` }),
+      h("button", { class: "link", type: "button", id: "undo", text: "撤销这一条" }));
+    $("#undo").addEventListener("click", undoLast);
+  }
+}
+
+function renderEvidence() {
+  const fact = (label, value, small) => h("div", {}, h("dt", { text: label }),
+    h("dd", { class: "num" }, value, small ? h("small", { text: small }) : null));
+  $("#hsVer").textContent = hs.model_version;
+  $("#hsFacts").replaceChildren(
+    fact("点位", Number(hs.price).toLocaleString("zh-CN", { minimumFractionDigits: 2, maximumFractionDigits: 2 })),
+    fact("PE", Number(hs.pe).toFixed(2), `分位 ${pct(hs.pe_percentile / 100, 1)}`),
+    fact("股债利差 ERP", pct(hs.erp / 100, 2), `分位 ${pct(hs.erp_percentile / 100, 1)}`),
+    fact("回补门槛", `≤ ${pct((hs.reentry_repair || {}).flat_threshold, 0)}`, `补至 ${pct((hs.reentry_repair || {}).target_exposure)}`));
+  $("#hsWins").replaceChildren(...Object.entries(WINDOW_LABEL).map(([key, label]) => {
+    const bar = h("i");
+    requestAnimationFrame(() => requestAnimationFrame(() => { bar.style.width = pct(hs.windows[key].exposure); }));
+    return h("div", { class: "row" }, h("span", { text: label }), h("div", { class: "track" }, bar),
+      h("span", { class: "num", text: pct(hs.windows[key].exposure) }));
+  }));
+  const labels = ["≥70%", "60–70%", "50–60%", "40–50%", "30–40%", "<30%"];
+  const pe = hs.windows.full.pe_percentile;
+  const index = Math.max(0, LADDER.findIndex((rung) => pe >= rung.min));
+  $("#rungs").replaceChildren(h("span", { class: "marker", id: "marker" }),
+    ...LADDER.map((rung, i) => h("div", { class: i === index ? "rung on" : "rung" }, h("b", { class: "num", text: pct(rung.exposure) }), labels[i])));
+  requestAnimationFrame(() => requestAnimationFrame(() => { $("#marker").style.left = `${(index + 0.5) / LADDER.length * 100}%`; }));
+
+  $("#dvVer").textContent = dv.model_version;
+  $("#dvFacts").replaceChildren(
+    fact("收盘", Number(dv.close).toLocaleString("zh-CN", { minimumFractionDigits: 2, maximumFractionDigits: 2 }), day(dv.as_of)),
+    fact("Beta 调整后 40 日差", pct(dv.beta_adjusted_spread_pct / 100, 2), dv.relative_zone),
+    fact("PE 分位", pct(dv.pe_percentile / 100, 1), dv.bond_support),
+    fact("股息率 − 10 年国债", pct(dv.equity_bond_spread_pct / 100, 2)));
+  $("#dvNote").textContent = `${dv.decision}：${dv.reason || ""}`;
+
+  const head = (cells) => h("thead", {}, h("tr", {}, ...cells.map((c) => h("th", { text: c }))));
+  const row = (cells) => h("tr", {}, ...cells.map((c, i) => h("td", { class: i ? "num" : null, text: c })));
+  $("#winTable").replaceChildren(head(["窗口", "PE 分位", "ERP 分位", "参考仓位"]),
+    h("tbody", {}, ...Object.entries(WINDOW_LABEL).map(([key, label]) => row([label,
+      pct(hs.windows[key].pe_percentile / 100, 1), pct(hs.windows[key].erp_percentile / 100, 1), pct(hs.windows[key].exposure)]))));
+  const bt = data.backtest;
+  const scenarios = [["统一总资金池（研究配比）", bt.unified_v1_core50], ["分池各管各的（50/50）", bt.siloed_50_50_core50],
+    ["只用沪深300单策略", bt.standalone_hs300_v25], ["只用红利低波单策略", bt.standalone_h30269_v32],
+    ["被动 50/50 再平衡", bt.passive_50_50_rebalanced]];
+  $("#histTable").replaceChildren(head(["方案", "年化", "最大回撤", "超额夏普", "调仓次数"]),
+    h("tbody", {}, ...scenarios.map(([label, s]) => row([label, pct(s.full.cagr_calendar_pct / 100, 2),
+      pct(s.full.max_drawdown_pct / 100, 2), Number(s.full.sharpe).toFixed(2), String(s.trades)]))));
+}
+
+function render() {
+  const r = compute();
+  renderAction(r);
+  renderExecLog();
+}
+
+function openExec() {
+  const r = compute();
+  if (!r.ok || !r.moves.length) return;
+  const rows = r.moves.map((m) => {
+    const input = h("input", { class: "exec-pct", inputmode: "decimal", value: (m.after * 100).toFixed(2) });
+    const amount = h("p", { class: "exec-amt num" });
+    const update = () => {
+      const value = Number(input.value);
+      amount.textContent = Number.isFinite(value) && value >= 0 && value <= 100
+        ? `对应 ${value >= m.before * 100 ? "买入" : "卖出"} ${money(Math.abs(value / 100 * r.total - m.beforeAmount))} 元`
+        : "请输入 0–100 的数字";
+    };
+    input.addEventListener("input", update);
+    update();
+    return h("div", { class: "exec-row", "data-asset": m.asset },
+      h("div", { class: "exec-what" }, h("b", { text: m.name }),
+        h("span", { text: `系统建议 ${m.move > 0 ? "买入" : "卖出"} ${money(Math.abs(m.amount))} 元，执行后 ${pct(m.after, 2)}` })),
+      h("label", {}, h("span", { text: "执行后占总池" }), h("div", { class: "field" }, input, h("i", { text: "%" }))),
+      amount);
+  });
+  $("#execRows").replaceChildren(...rows);
+  $("#exec").hidden = false;
+  $("#actionRow").hidden = true;
+  rows[0].querySelector("input").focus();
+}
+
+function recordExecution() {
+  const r = compute();
+  if (!r.ok) return;
+  const rows = $$(".exec-row").map((row) => ({ asset: row.dataset.asset, value: Number(row.querySelector("input").value) }));
+  if (rows.some((x) => !Number.isFinite(x.value) || x.value < 0 || x.value > 100)) {
+    toast("执行后占比请填 0–100");
+    return;
+  }
+  const next = { ...r.v };
+  const items = rows.map(({ asset, value }) => {
+    const m = r.moves.find((x) => x.asset === asset);
+    next[m.key] = Math.round(value / 100 * r.total);
+    return { asset, suggested_pct: m.after, actual_pct: value / 100, amount: next[m.key] - m.beforeAmount };
+  });
+  if (next.hs + next.div > r.total) {
+    toast("两项持仓合计超过总资金池，请检查");
+    return;
+  }
+  for (const item of items) {
+    if (item.asset === "h30269" && item.amount < 0) next.tac = Math.max(0, Math.min(next.div, next.tac + item.amount));
+  }
+  next.tac = Math.min(next.tac, next.div);
+  next.cash = r.total - next.hs - next.div;
+  const list = store.get(KEYS.exec, []);
+  list.push({ t: Date.now(), total: r.total, before: r.v, after: next, items });
+  store.set(KEYS.exec, list.slice(-60));
+  writeInputs(next);
+  saveInputs();
+  render();
+  festive.celebrate("已记录执行");
+}
+
+function undoLast() {
+  const list = store.get(KEYS.exec, []);
+  const last = list.pop();
+  if (!last) return;
+  store.set(KEYS.exec, list);
+  writeInputs(last.before);
+  saveInputs();
+  render();
+  toast("已撤销上一条执行");
+}
+
+let timer;
+for (const el of Object.values(inputs)) {
+  el.addEventListener("input", () => {
+    clearTimeout(timer);
+    timer = setTimeout(() => { saveInputs(); render(); }, 220);
+  });
+}
+$("#execBtn").addEventListener("click", openExec);
+$("#execCancel").addEventListener("click", () => { $("#exec").hidden = true; render(); });
+$("#exec").addEventListener("submit", (event) => { event.preventDefault(); recordExecution(); });
+$("#copyBtn").addEventListener("click", async () => {
+  const r = compute();
+  if (!r.ok || !r.moves.length) return;
+  const text = r.moves.map((m) => `${m.name} ${m.move > 0 ? "买入" : "卖出"} ${money(Math.abs(m.amount))} 元`).join("；");
+  try {
+    await navigator.clipboard.writeText(text);
+    toast(`已复制：${text}`);
+  } catch {
+    toast(text);
+  }
+});
+$("#clearLog").addEventListener("click", () => { store.set(KEYS.exec, []); render(); toast("执行记录已清空"); });
+$("#refresh").addEventListener("click", () => toast("原型阶段使用固定样例数据"));
+$("#mbBtn").addEventListener("click", () => {
+  $("#position").scrollIntoView({ behavior: "smooth", block: "start" });
+  inputs.hs.focus();
+});
+for (const tab of $$("[role=tab]")) {
+  tab.addEventListener("click", () => {
+    const target = tab.dataset.tab;
+    viewTransition(() => {
+      for (const other of $$("[role=tab]")) other.setAttribute("aria-selected", String(other === tab));
+      $("#tab-windows").hidden = target !== "windows";
+      $("#tab-history").hidden = target !== "history";
+    });
+  });
+}
+document.addEventListener("visibilitychange", () => document.body.classList.toggle("paused", document.hidden));
+if ("IntersectionObserver" in window) {
+  // The floating bar is only useful once the action card has scrolled away.
+  new IntersectionObserver(([entry]) => $("#mobilebar").classList.toggle("away", entry.isIntersecting), { threshold: 0.35 })
+    .observe($("#action"));
+}
+
+$("#statusText").textContent = `收盘 ${day(hs.as_of)} · 数据已确认`;
+renderEvidence();
+render();
+reveal();

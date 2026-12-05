@@ -1,0 +1,20 @@
+:root{
+  color-scheme:light;
+  --canvas:#f3f2ee;
+  --ink:#14171a;--ink-2:#3d4650;--ink-3:#6f7983;--ink-4:#9aa3ab;
+  --hair:rgba(20,23,26,.08);--hair-2:rgba(20,23,26,.14);
+  --glass-edge:rgba(20,23,26,.06);
+  --glass-shadow:0 1px 0 rgba(255,255,255,.7) inset,0 18px 40px -22px rgba(20,23,26,.22),0 2px 6px -2px rgba(20,23,26,.06);
+  --blur:22px;
+  --buy:#c8323a;--buy-soft:rgba(200,50,58,.10);
+  --sell:#0b7a5c;--sell-soft:rgba(11,122,92,.10);
+  --wait:#a86a12;--wait-soft:rgba(168,106,18,.12);
+  --info:#2f5ec4;--info-soft:rgba(47,94,196,.12);
+  --asset-hs:#2f5ec4;--asset-div:#b87514;--asset-cash:rgba(20,23,26,.24);
+  --font:ui-sans-serif,-apple-system,"Segoe UI","PingFang SC","Hiragino Sans GB","Microsoft YaHei UI","Noto Sans SC",sans-serif;
+  --t-12:.75rem;--t-13:.8125rem;--t-14:.875rem;--t-16:1rem;--t-20:1.25rem;--t-28:1.75rem;--t-40:2.5rem;--t-56:3.5rem;
+  --s-2:8px;--s-3:12px;--s-4:16px;--s-5:20px;--s-6:24px;--s-8:32px;
+  --r-1:10px;--r-2:16px;--r-3:22px;
+  --ease:cubic-bezier(.2,.8,.2,1);--ease-out:cubic-bezier(.16,1,.3,1);
+  --d-1:140ms;--d-2:240ms;--d-3:420ms;--d-4:700ms;
+}
