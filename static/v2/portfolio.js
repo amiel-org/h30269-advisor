@@ -1,24 +1,11 @@
 import { calculatePortfolioPosition } from "/static/portfolio-position.js";
-import { roll, viewTransition, toast, reveal } from "/static/v2/motion.js";
-import { initFestive } from "/static/v2/festive.js";
+import { $, $$, h, pct, day, num, stamp, store, getJson, roll, viewTransition, toast, reveal, initFestive } from "/static/v2/desk.js";
+import { COOLDOWN_SESSIONS, chinaDay, cooldownText, hs300PortfolioView, liveHs300Usable, liveQuoteUsable, observedSessions, recentSameDirection } from "/static/v2/decision.js";
+import { applyPortfolioFills, portfolioAmounts, samePortfolioAmounts } from "/static/v2/portfolio-ledger.js";
 
 const festive = initFestive();
-const $ = (s, r = document) => r.querySelector(s);
-const $$ = (s, r = document) => [...r.querySelectorAll(s)];
-const h = (tag, props = {}, ...kids) => {
-  const node = document.createElement(tag);
-  for (const [key, value] of Object.entries(props)) {
-    if (key === "class") node.className = value;
-    else if (key === "text") node.textContent = value;
-    else node.setAttribute(key, value);
-  }
-  node.append(...kids.flat().filter((kid) => kid !== null && kid !== undefined));
-  return node;
-};
-const money = (n) => new Intl.NumberFormat("zh-CN", { maximumFractionDigits: 0 }).format(Math.round(n));
-const pct = (v, d = 1) => `${(v * 100).toFixed(d)}%`;
-const pad = (n) => String(n).padStart(2, "0");
-const day = (s) => (s && s.length === 8 ? `${s.slice(0, 4)}-${s.slice(4, 6)}-${s.slice(6, 8)}` : s);
+const money = new Intl.NumberFormat("zh-CN", { maximumFractionDigits: 2 }).format;
+
 const ASSET = { hs300: "沪深300", h30269: "红利低波" };
 const WINDOW_KEYS = ["full", "10y", "5y"];
 const WINDOW_LABEL = { full: "全历史", "10y": "近10年", "5y": "近5年" };
@@ -28,47 +15,46 @@ const LADDER = [
   { min: 70, exposure: 0 }, { min: 60, exposure: 0.125 }, { min: 50, exposure: 0.375 },
   { min: 40, exposure: 0.625 }, { min: 30, exposure: 0.875 }, { min: 0, exposure: 1 },
 ]; // hs300/config.json allocation.pe_ladder
-const COOLDOWN_SESSIONS = 5; // portfolio/config.json rebalance.cooldown_trading_days
-
-const KEYS = { hs: "v2.hs300", div: "v2.h30269", cash: "v2.cash", tac: "v2.divTac", exec: "v2.executions", festive: "v2.festive" };
-const store = {
-  get(key, fallback) {
-    try {
-      const raw = localStorage.getItem(key);
-      return raw === null ? fallback : JSON.parse(raw);
-    } catch {
-      return fallback;
-    }
-  },
-  set(key, value) {
-    try { localStorage.setItem(key, JSON.stringify(value)); } catch {}
-  },
-};
-
 const FIXTURE = new URLSearchParams(location.search).get("fixture") === "1";
-const state = { portfolio: null, hs300: null, mode: "close", liveAvailable: false, picked: false, failed: false, error: "", busy: false };
-const inputs = { hs: $("#inHs"), div: $("#inDiv"), cash: $("#inCash"), tac: $("#inTac") };
+const BOOK_KEY = FIXTURE ? "v2.portfolioBook.fixture" : "v2.portfolioBook";
+const state = { portfolio: null, hs300: null, mode: "close", liveAvailable: false, failed: false, error: "", busy: false, sheet: null, freshness: "" };
+const inputs = { hs: $("#inHs"), div: $("#inDiv"), cash: $("#inCash"), pending: $("#inPending"), tac: $("#inTac") };
+
+function legacyTrades() {
+  const trades = FIXTURE ? [] : store.get("v2.executions", []);
+  return Array.isArray(trades) ? trades : [];
+}
+
+function readBook() {
+  const stored = store.get(BOOK_KEY, null);
+  if (stored?.positions && Array.isArray(stored.trades)) return stored;
+  return {
+    positions: FIXTURE ? { hs: 0, div: 0, cash: null, tac: null } : {
+      hs: store.get("v2.hs300", 0), div: store.get("v2.h30269", 0), cash: store.get("v2.cash", null),
+      tac: store.get("v2.divTac", null) || null,
+    },
+    trades: legacyTrades(),
+  };
+}
+
+function writeBook(book) {
+  try {
+    localStorage.setItem(BOOK_KEY, JSON.stringify(book));
+    return true;
+  } catch {
+    toast("浏览器无法保存这次更改。请检查本地存储后重试。");
+    return false;
+  }
+}
 
 const readInputs = () => Object.fromEntries(Object.entries(inputs)
-  .map(([key, el]) => [key, el.value.trim() === "" ? 0 : Number(el.value)]));
+  .map(([key, el]) => [key, el.value.trim() === "" ? (key === "hs" || key === "div" || key === "pending" ? 0 : null) : Number(el.value)]));
 const writeInputs = (values) => {
-  for (const [key, el] of Object.entries(inputs)) el.value = values[key] ? String(Math.round(values[key])) : "";
+  for (const [key, el] of Object.entries(inputs)) {
+    el.value = values[key] == null || (key === "pending" && values[key] === 0) ? "" : String(values[key]);
+  }
 };
-const saveInputs = () => {
-  const v = readInputs();
-  for (const key of Object.keys(inputs)) store.set(KEYS[key], v[key]);
-};
-for (const [key, el] of Object.entries(inputs)) {
-  const saved = store.get(KEYS[key], 0);
-  if (saved) el.value = String(saved);
-}
-
-async function getJson(path) {
-  const response = await fetch(path, { cache: "no-store", headers: { Accept: "application/json" } });
-  const body = await response.json();
-  if (!response.ok || body.ok === false) throw new Error(body.error || `HTTP ${response.status}`);
-  return body.data ?? body;
-}
+writeInputs(readBook().positions);
 
 function fixtureHs300(portfolio) {
   const s = portfolio.sleeves.hs300;
@@ -83,86 +69,44 @@ function fixtureHs300(portfolio) {
   };
 }
 
-// Close view = the settled, confirmed decision. Live view = the same rules applied to the
-// current quote, shown as advice only because the session has not closed.
-function hsView(mode) {
-  const settled = state.hs300;
-  if (mode === "live") {
-    const a = settled.analysis || {};
-    const live = a.windows || {};
-    const values = WINDOW_KEYS.map((key) => live[key]?.exposure).filter(Number.isFinite);
-    const complete = values.length === WINDOW_KEYS.length;
-    const agreed = complete && Boolean(a.consensus?.agreed) && values.every((v) => Math.abs(v - a.consensus.exposure) < 1e-9);
-    const repair = settled.reentry_repair || {};
-    const floor = complete ? Math.min(...values) : null;
-    return {
-      available: a.quality?.available === true,
-      can_decide: a.quality?.can_decide === true,
-      agreed,
-      consensus_exposure: agreed ? a.consensus.exposure : "HOLD",
-      window_min: floor,
-      window_max: complete ? Math.max(...values) : null,
-      windows: live,
-      execution: { ...(settled.execution || {}), target: agreed ? a.consensus.exposure : null, buy_confirmed: true, sell_confirmed: true },
-      reentry_repair: { ...repair, enabled: true, target_exposure: floor,
-        ready: !agreed && floor !== null && floor > 0 && (repair.floor_positive_closes ?? 0) >= (repair.min_closes ?? 5) },
-      pe_percentile: live.full?.pe_percentile ?? null,
-      erp_percentile: live.full?.erp_percentile ?? null,
-      pe: a.pe ?? settled.pe, erp: a.erp ?? settled.erp, price: a.price ?? settled.price_index?.level,
-      as_of: a.date || settled.as_of, time: a.time || null,
-    };
-  }
-  const c = settled.consensus || {};
-  return {
-    available: settled.quality?.analysis_available !== false,
-    can_decide: settled.quality?.actionable === true,
-    agreed: Boolean(c.agreed && Number.isFinite(c.exposure)),
-    consensus_exposure: c.agreed ? c.exposure : "HOLD",
-    window_min: c.min_exposure ?? null,
-    window_max: c.max_exposure ?? null,
-    windows: settled.windows || {},
-    execution: settled.execution || {},
-    reentry_repair: c.agreed === false ? settled.reentry_repair || null : null,
-    pe_percentile: settled.windows?.full?.pe_percentile ?? settled.pe_percentile,
-    erp_percentile: settled.windows?.full?.erp_percentile ?? settled.erp_percentile,
-    pe: settled.pe, erp: settled.erp, price: settled.price_index?.level, as_of: settled.as_of, time: null,
-  };
-}
-
 function dataFor(mode) {
-  const base = structuredClone(state.portfolio);
-  base.sleeves.hs300 = { ...base.sleeves.hs300, ...hsView(mode) };
-  return base;
-}
-
-function sessionsSince(t) {
-  const start = new Date(t);
-  const end = new Date();
-  start.setHours(0, 0, 0, 0);
-  end.setHours(0, 0, 0, 0);
-  let n = 0;
-  for (const d = new Date(start); d < end; d.setDate(d.getDate() + 1)) {
-    const weekday = d.getDay();
-    if (weekday >= 1 && weekday <= 5) n += 1;
+  if (state.failed || !state.portfolio || !state.hs300) return null;
+  const base = state.portfolio;
+  const hs300 = { ...base.sleeves.hs300, ...hs300PortfolioView(state.hs300, mode, { fixture: FIXTURE }) };
+  let dividend = base.sleeves.h30269;
+  if (dividend.quote_status === "盘中") {
+    const reason = mode === "close" ? "当前为盘中估算，等待收盘数据"
+      : !liveQuoteUsable(dividend.as_of, dividend.quote_time) ? "红利盘中报价已过期，等待刷新" : null;
+    if (reason) dividend = { ...dividend, blocked: true, blockers: [...(dividend.blockers || []), reason] };
   }
-  return n;
+  return { ...base, sleeves: { hs300, h30269: dividend } };
 }
 
 function compute(data) {
-  const v = readInputs();
-  const total = v.hs + v.div + v.cash;
-  if (![v.hs, v.div, v.cash, v.tac].every((n) => Number.isFinite(n) && n >= 0)) {
-    return { ok: false, why: "金额请填不小于 0 的数字。", v, total };
+  const amounts = portfolioAmounts(readInputs());
+  if (amounts.error) return { ok: false, empty: amounts.empty, why: amounts.error };
+  const { value: v, total } = amounts;
+  if (!data) return { ok: false, why: "行情尚未就绪。", v, total };
+  const sessions = observedSessions(state.hs300);
+  const trades = readBook().trades;
+  const required = data.config?.rebalance?.cooldown_trading_days ?? COOLDOWN_SESSIONS;
+  const cooldown = {};
+  for (const asset of Object.keys(ASSET)) {
+    cooldown[asset] = {};
+    for (const direction of [1, -1]) {
+      const status = recentSameDirection(trades, asset, direction, sessions, required);
+      if (status) cooldown[asset][direction] = cooldownText(status);
+    }
   }
-  if (!(total > 0)) return { ok: false, empty: true, v, total };
-  if (v.tac > v.div) return { ok: false, why: "红利战术仓不能大于红利总持仓。", v, total };
-  const plan = calculatePortfolioPosition(data, v.hs / total * 100, v.div / total * 100, String(total),
-    { divTacticalPctText: v.tac ? String(v.tac / total * 100) : "" });
+  const plan = calculatePortfolioPosition(data, v.hs / total * 100, v.div / total * 100, String(total), {
+    divTacticalPctText: v.tac === null ? "" : String(v.tac / total * 100),
+    cooldown, cashOnly: state.mode === "live", availableCash: v.cash / total,
+  });
   if (!plan.valid) return { ok: false, why: plan.reason, v, total };
-  const moves = [["hs300", "hs"], ["h30269", "div"]]
-    .map(([asset, key]) => ({ asset, key, name: ASSET[asset], move: plan.moves[asset], amount: plan.amounts[key === "hs" ? "moveHs" : "moveDiv"],
-      before: plan.current[asset], after: plan.after[asset], beforeAmount: v[key] }))
-    .filter((m) => Math.abs(m.move) > 1e-9);
+  const moves = [["hs300", "moveHs"], ["h30269", "moveDiv"]]
+    .map(([asset, key]) => ({ asset, name: ASSET[asset], move: plan.moves[asset], amount: plan.amounts[key] }))
+    .filter((m) => Math.abs(m.move) > 1e-9)
+    .sort((left, right) => Number(left.move > 0) - Number(right.move > 0));
   return { ok: true, plan, v, total, moves };
 }
 
@@ -175,39 +119,20 @@ function signalLine(data) {
   return `${state.mode === "live" ? `按 ${hs.time || "当前"} 报价` : `按 ${day(hs.as_of)} 收盘`}：${hsText}；红利低波 ${data.sleeves.h30269.decision}。`;
 }
 
-function cooldownNote(asset, direction) {
-  const list = store.get(KEYS.exec, []);
-  for (let i = list.length - 1; i >= 0; i -= 1) {
-    const item = list[i].items.find((x) => x.asset === asset);
-    if (!item) continue;
-    const sessions = sessionsSince(list[i].t);
-    return Math.sign(item.amount) === direction && sessions < COOLDOWN_SESSIONS ? sessions : null;
-  }
-  return null;
-}
-
 function buildReasons(r, data) {
   const hs = data.sleeves.hs300;
   const dv = data.sleeves.h30269;
-  const rep = hs.reentry_repair || {};
-  const live = state.mode === "live";
   const items = [];
-  if (live) items.push({ n: "参", name: "口径", text: `盘中参考，按 ${hs.time || "当前"} 报价估算，未收盘确认；收盘后以收盘决策为准。` });
-  if (!hs.available || hs.can_decide !== true) items.push({ n: 1, name: "沪深300", text: live ? "报价不可用于测算，暂不生成动作。" : "数据待核验，暂不生成动作。" });
-  else if (r.ok && r.moves.some((m) => m.asset === "hs300" && m.move > 0) && !hs.agreed) {
-    items.push({ n: 1, name: "沪深300", text: `三个窗口${live ? "按当前报价" : `连续 ${rep.floor_positive_closes} 个收盘日`}都支持持仓，最保守窗口给 ${pct(rep.target_exposure)}；你的仓位在 ${pct(rep.flat_threshold, 0)} 以内，所以补首档。` });
-  } else if (hs.agreed) items.push({ n: 1, name: "沪深300", text: `三窗口一致，目标 ${pct(hs.consensus_exposure)}${live ? "（未收盘确认）" : ""}。` });
-  else items.push({ n: 1, name: "沪深300", text: `三窗口分歧（${pct(hs.window_min)}～${pct(hs.window_max)}），维持现仓。` });
-  if (dv.blocked) items.push({ n: 2, name: "红利低波", text: `数据待核验（${(dv.blockers || []).join("；")}）。` });
-  else items.push({ n: 2, name: "红利低波", text: `${dv.decision}。${dv.reason || ""}` });
+  if (state.mode === "live") items.push({ n: "参", name: "盘中", text: `按 ${hs.time || "当前"} 报价估算。下单前核对收盘决策。` });
+  items.push({ n: 1, name: "沪深300", text: r.plan?.sleeveReasons.hs300 || (hs.can_decide ? signalLine(data) : "等待有效收盘数据。") });
+  items.push({ n: 2, name: "红利低波", text: r.plan?.sleeveReasons.h30269 || dv.reason || dv.decision });
   if (r.ok) {
     const p = r.plan;
-    items.push({ n: 3, name: "现金", text: `调整后 ${pct(p.after.cash)}，${p.after.cash >= 0.1 - 1e-9 ? "守住 10% 底线" : "低于 10% 底线，请复核"}。${p.capTrimmed ? "买入额度已按现金底线压缩。" : ""}` });
-    for (const m of r.moves) {
-      const sessions = cooldownNote(m.asset, Math.sign(m.move));
-      if (sessions !== null) items.push({ n: "!", warn: true, name: "冷却提醒", text: `${m.name}距上次同向执行只有 ${sessions} 个交易日，建议等满 ${COOLDOWN_SESSIONS} 个再动。` });
-    }
-  } else items.push({ n: 3, name: "现金", text: "填入后检查是否守住 10% 底线。" });
+    const buffer = 1 - p.budgets.maxTotal;
+    items.push({ n: 3, name: "现金", text: `调整后可用现金 ${pct(p.after.availableCash)}，${p.after.availableCash >= buffer - 1e-9 ? `达到 ${pct(buffer, 0)} 预留线` : `低于 ${pct(buffer, 0)} 预留线，请核对`}（费用在实际成交时扣除）。` });
+    if (p.moves.crossFunded > 0 || p.capTrimmed) items.push({ n: "!", warn: true, name: "资金", text: [...p.reasons, p.fundingText].join(" ") });
+    else if (p.reasons.length) items.push({ n: "!", warn: true, name: "仓位", text: p.reasons.join(" ") });
+  }
   return items;
 }
 
@@ -223,7 +148,7 @@ function renderAction(r, data) {
   let what = "填入仓位，给出今日动作";
   let chip = "待填仓位";
   let amount = null;
-  let sub = signalLine(data);
+  let sub = r.why || signalLine(data);
   if (!r.ok && !r.empty) {
     stateName = "error";
     what = "仓位数字有误";
@@ -232,18 +157,19 @@ function renderAction(r, data) {
   } else if (r.ok && !r.moves.length) {
     const p = r.plan;
     stateName = "hold";
-    what = "今天不动";
+    what = live ? "暂无盘中调整参考" : "当前无可执行建议";
     chip = "维持现仓";
-    sub = `沪深300 ${pct(p.current.hs300)} · 红利低波 ${pct(p.current.h30269)} · 现金 ${pct(p.current.cash)}`;
+    if (!data.sleeves.hs300.can_decide && data.sleeves.h30269.blocked) chip = "等待数据";
+    sub = `沪深300 ${pct(p.current.hs300)} · 红利低波 ${pct(p.current.h30269)} · 可用现金 ${pct(p.current.availableCash)}${r.v.pending > 0 ? ` · 待到账 ${money(r.v.pending)} 元` : ""}`;
   } else if (r.ok) {
     const p = r.plan;
     const m = r.moves[0];
     stateName = m.move > 0 ? "buy" : "sell";
-    chip = live ? "参考 · 可执行" : "可执行";
-    what = `${m.name} ${m.move > 0 ? "买入" : "卖出"}`;
+    chip = live ? "盘中测算" : p.moves.crossFunded > 0 ? "先卖后买" : "收盘计划";
+    what = `${live ? "测算 " : ""}${m.name} ${m.move > 0 ? "买入" : "卖出"}`;
     amount = Math.abs(m.amount);
     const rest = r.moves.slice(1).map((x) => `${x.name} ${x.move > 0 ? "买入" : "卖出"} ${money(Math.abs(x.amount))} 元`).join("；");
-    sub = `调整后 沪深300 ${pct(p.after.hs300)} · 红利低波 ${pct(p.after.h30269)} · 现金 ${pct(p.after.cash)}${rest ? `；同时 ${rest}` : ""}`;
+    sub = `调整后 沪深300 ${pct(p.after.hs300)} · 红利低波 ${pct(p.after.h30269)} · 可用现金 ${pct(p.after.availableCash)}${rest ? `。${p.moves.crossFunded > 0 ? "卖出资金可用后，再" : "另有"}${rest}` : ""}`;
   }
   const el = $("#action");
   el.dataset.state = stateName;
@@ -260,39 +186,42 @@ function renderAction(r, data) {
   if (r.ok) {
     setBar($("#barNow"), r.plan.current);
     setBar($("#barAfter"), r.plan.after);
-    $("#nowCash").textContent = pct(r.plan.current.cash);
-    $("#afterCash").textContent = pct(r.plan.after.cash);
+    $("#nowCash").textContent = pct(r.plan.current.availableCash);
+    $("#afterCash").textContent = pct(r.plan.after.availableCash);
     $("#lgHs").textContent = `${pct(r.plan.current.hs300)} → ${pct(r.plan.after.hs300)}`;
     $("#lgDv").textContent = `${pct(r.plan.current.h30269)} → ${pct(r.plan.after.h30269)}`;
   }
   $("#reasons").replaceChildren(...buildReasons(r, data).map((item) => h("li", { class: item.warn ? "warn" : null },
     h("span", { class: "ico", text: String(item.n) }),
     h("div", {}, h("b", { text: item.name }), `：${item.text}`))));
-  $("#actionRow").hidden = !(r.ok && r.moves.length);
+  $("#actionRow").hidden = Boolean(portfolioAmounts(readInputs()).error);
   $("#exec").hidden = true;
   $("#mbText").textContent = amount === null ? what : `${what} ${money(amount)} 元`;
 }
 
 function renderExecLog() {
-  const list = store.get(KEYS.exec, []);
-  const stamp = (t) => {
-    const d = new Date(t);
-    return `${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
-  };
-  const describe = (entry) => entry.items
-    .map((x) => `${ASSET[x.asset]} ${x.amount >= 0 ? "买入" : "卖出"} ${money(Math.abs(x.amount))} 元${Math.abs(Math.abs(x.amount) - Math.abs(x.suggested_amount ?? x.amount)) >= 1 ? `（建议 ${money(Math.abs(x.suggested_amount))}）` : ""}`)
-    .join("，");
-  $("#execLog").replaceChildren(...(list.length
-    ? list.slice(-5).reverse().map((entry) => h("li", {}, h("span", { text: stamp(entry.t) }),
+  const { trades } = readBook();
+  const describe = (entry) => entry.items.map((item) => {
+    const actual = `${ASSET[item.asset]} ${item.amount > 0 ? "买入" : "卖出"} ${money(Math.abs(item.amount))} 元`;
+    const fee = item.fee > 0 ? `，费用 ${money(item.fee)} 元` : "";
+    const pending = item.pending_proceeds > 0 ? `，记账时待到账 ${money(item.pending_proceeds)} 元` : "";
+    const suggested = item.suggested_amount;
+    const difference = Number.isFinite(suggested) && Math.abs(suggested - item.amount) >= 0.01
+      ? `（${item.mode === "live" ? "盘中测算" : "原计划"} ${suggested > 0 ? "买入" : "卖出"} ${money(Math.abs(suggested))} 元）` : "";
+    return actual + fee + pending + difference;
+  }).join("，");
+  const label = (entry) => entry.trade_date || chinaDay(entry.t) || stamp(entry.t);
+  $("#execLog").replaceChildren(...(trades.length
+    ? trades.slice(-5).reverse().map((entry) => h("li", {}, h("span", { text: label(entry) }),
       h("span", { class: "num", text: describe(entry) })))
     : [h("li", {}, h("span", { text: "还没有执行记录" }))]));
-  const last = list.at(-1);
-  const since = last ? sessionsSince(last.t) : 0;
-  $("#lastChange").textContent = last ? `上次执行：${since === 0 ? "今天" : `${since} 个交易日前`}` : "";
+  const last = trades.at(-1);
+  $("#lastChange").textContent = last ? `最近记录的成交日 ${label(last)}` : "";
   const line = $("#lastExec");
   line.hidden = !last;
+  $("#clearLog").disabled = !trades.length;
   if (last) {
-    line.replaceChildren(h("span", { text: `已记录 ${stamp(last.t)} ${describe(last)}` }),
+    line.replaceChildren(h("span", { text: `已记录 ${label(last)} ${describe(last)}` }),
       h("button", { class: "link", type: "button", id: "undo", text: "撤销这一条" }));
     $("#undo").addEventListener("click", undoLast);
   }
@@ -308,14 +237,15 @@ function renderEvidence(data) {
   const price = Number(hs.price);
   $("#hsFacts").replaceChildren(
     fact(live ? "当前点位" : "收盘点位", Number.isFinite(price) ? price.toLocaleString("zh-CN", { minimumFractionDigits: 2, maximumFractionDigits: 2 }) : "--"),
-    fact("PE", Number(hs.pe).toFixed(2), `分位 ${pct(hs.pe_percentile / 100, 1)}`),
-    fact("股债利差 ERP", pct(hs.erp / 100, 2), `分位 ${pct(hs.erp_percentile / 100, 1)}`),
-    fact("回补门槛", `≤ ${pct((hs.reentry_repair || {}).flat_threshold ?? 0.05, 0)}`, `补至 ${pct((hs.reentry_repair || {}).target_exposure ?? 0)}`));
+    fact("PE", hs.pe == null ? "—" : num(hs.pe), hs.pe_percentile == null ? "" : `分位 ${pct(hs.pe_percentile / 100, 1)}`),
+    fact("盈利收益率 − 国债", hs.erp == null ? "—" : pct(hs.erp / 100, 2), hs.erp_percentile == null ? "" : `分位 ${pct(hs.erp_percentile / 100, 1)}`),
+    fact("回补门槛", hs.reentry_repair?.enabled ? `≤ ${pct(hs.reentry_repair.flat_threshold, 0)}` : "—",
+      hs.reentry_repair?.ready ? `首档 ${pct(hs.reentry_repair.target_exposure)}` : ""));
   $("#hsWins").replaceChildren(...WINDOW_KEYS.map((key) => {
     const bar = h("i");
     requestAnimationFrame(() => requestAnimationFrame(() => { bar.style.width = pct(hs.windows[key]?.exposure ?? 0); }));
     return h("div", { class: "row" }, h("span", { text: WINDOW_LABEL[key] }), h("div", { class: "track" }, bar),
-      h("span", { class: "num", text: pct(hs.windows[key]?.exposure ?? 0) }));
+      h("span", { class: "num", text: Number.isFinite(hs.windows[key]?.exposure) ? pct(hs.windows[key].exposure) : "—" }));
   }));
   const labels = ["≥70%", "60–70%", "50–60%", "40–50%", "30–40%", "<30%"];
   const pe = hs.windows.full?.pe_percentile ?? 0;
@@ -326,7 +256,7 @@ function renderEvidence(data) {
 
   $("#dvVer").textContent = `${dv.model_version}${dv.quote_status === "盘中" ? " · 盘中" : ""}`;
   $("#dvFacts").replaceChildren(
-    fact("收盘", Number(dv.close).toLocaleString("zh-CN", { minimumFractionDigits: 2, maximumFractionDigits: 2 }), day(dv.as_of)),
+    fact(dv.quote_status === "盘中" ? "盘中点位" : "收盘点位", Number(dv.close).toLocaleString("zh-CN", { minimumFractionDigits: 2, maximumFractionDigits: 2 }), day(dv.as_of)),
     fact("Beta 调整后 40 日差", pct(dv.beta_adjusted_spread_pct / 100, 2), dv.relative_zone),
     fact("PE 分位", pct(dv.pe_percentile / 100, 1), dv.bond_support),
     fact("股息率 − 10 年国债", pct(dv.equity_bond_spread_pct / 100, 2)));
@@ -345,6 +275,8 @@ function renderEvidence(data) {
     $("#histTable").replaceChildren(head(["方案", "年化", "最大回撤", "超额夏普", "调仓次数"]),
       h("tbody", {}, ...scenarios.map(([label, s]) => row([label, pct(s.full.cagr_calendar_pct / 100, 2),
         pct(s.full.max_drawdown_pct / 100, 2), Number(s.full.sharpe).toFixed(2), String(s.trades)]))));
+    const { start, end, trading_days: days, daily_return_correlation: correlation } = bt.sample || {};
+    if (start && end) $("#histScope").textContent = `指数研究区间 ${day(start)} 至 ${day(end)}，共 ${days} 个交易日。两指数日收益相关系数 ${correlation?.toFixed(2) ?? "—"}。`;
     $("#histTable").dataset.ready = "1";
   }
 }
@@ -354,7 +286,7 @@ function renderStatus() {
   const hs = state.hs300;
   $("#statusText").textContent = live
     ? `盘中 ${hs.analysis?.time || ""} · 报价 ${Number(hs.analysis?.price).toLocaleString("zh-CN", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
-    : `收盘 ${day(hs.as_of)} · 数据已确认`;
+    : `收盘 ${day(hs.as_of)} · ${dataFor("close")?.sleeves.hs300.can_decide ? "已确认" : "待核验"}`;
   $("#statusTag").hidden = !FIXTURE;
   const liveButton = $(".mode [data-mode=live]");
   liveButton.disabled = !state.liveAvailable;
@@ -372,22 +304,35 @@ function renderFailure() {
   $("#amount").hidden = $("#unit").hidden = true;
   $("#sub").textContent = state.failed ? `${state.error}。点右上角刷新重试。` : "正在读取收盘与盘中数据…";
   $("#bars").hidden = true;
-  $("#actionRow").hidden = true;
+  $("#actionRow").hidden = Boolean(portfolioAmounts(readInputs()).error);
   $("#exec").hidden = true;
   $("#reasons").replaceChildren();
   $("#mbText").textContent = state.failed ? "数据加载失败" : "加载中";
 }
 
+function freshness() {
+  const close = dataFor("close");
+  const live = dataFor("live");
+  return JSON.stringify([liveHs300Usable(state.hs300), close?.sleeves.hs300.can_decide, live?.sleeves.h30269.blocked]);
+}
+
 function render() {
-  if (!state.portfolio || !state.hs300) {
-    renderFailure();
-    return;
-  }
+  state.sheet = null;
+  state.freshness = freshness();
+  state.liveAvailable = !state.failed && liveHs300Usable(state.hs300);
+  if (state.mode === "live" && !state.liveAvailable) state.mode = "close";
   const data = dataFor(state.mode);
-  renderAction(compute(data), data);
+  if (data) {
+    renderAction(compute(data), data);
+    renderEvidence(data);
+    renderStatus();
+  } else {
+    renderFailure();
+    $("#statusText").textContent = state.failed ? "行情刷新失败" : "正在读取行情";
+    $(".mode [data-mode=live]").disabled = true;
+    for (const button of $$(".mode [data-mode]")) button.setAttribute("aria-selected", String(button.dataset.mode === state.mode));
+  }
   renderExecLog();
-  renderEvidence(data);
-  renderStatus();
 }
 
 async function load({ announce = false } = {}) {
@@ -406,9 +351,6 @@ async function load({ announce = false } = {}) {
     }
     state.failed = false;
     state.error = "";
-    state.liveAvailable = state.hs300?.analysis?.quality?.can_decide === true;
-    if (!state.picked) state.mode = state.liveAvailable ? "live" : "close";
-    else if (state.mode === "live" && !state.liveAvailable) state.mode = "close";
     if (announce) toast(`已刷新 · ${state.mode === "live" ? `报价 ${state.hs300.analysis.time}` : `收盘 ${day(state.hs300.as_of)}`}`);
   } catch (error) {
     state.failed = true;
@@ -420,123 +362,158 @@ async function load({ announce = false } = {}) {
   }
 }
 
-function execSheet(r) {
-  const rows = r.moves.map((m) => {
-    const buttons = [["buy", "买入"], ["sell", "卖出"]].map(([dir, label]) => h("button", {
-      type: "button", "data-dir": dir, "aria-pressed": String((m.move > 0 ? "buy" : "sell") === dir), text: label }));
-    const input = h("input", { class: "exec-amount", inputmode: "decimal", placeholder: "实际成交金额" });
-    const row = h("div", { class: "exec-row", "data-asset": m.asset },
-      h("div", { class: "exec-what" }, h("b", { text: m.name }),
-        h("span", { text: `${state.mode === "live" ? "盘中参考" : "系统建议"} ${m.move > 0 ? "买入" : "卖出"} ${money(Math.abs(m.amount))} 元` })),
-      h("div", { class: "exec-controls" }, h("div", { class: "seg dir-seg", role: "group", "aria-label": "方向" }, buttons),
-        h("div", { class: "field" }, input, h("i", { text: "元" }))));
-    for (const button of buttons) {
-      button.addEventListener("click", () => {
-        for (const other of buttons) other.setAttribute("aria-pressed", String(other === button));
-        update();
-      });
-    }
-    input.addEventListener("input", update);
-    return row;
+function execSheet(positions, advice, data) {
+  const divBudget = advice.plan?.budgets.effDiv ?? data?.config?.base_weights?.h30269 ?? 0.5;
+  const tacticalCap = data?.config?.reference_bands?.h30269?.tactical_cap ?? 0.3;
+  const tacticalLimit = positions.total * divBudget * tacticalCap;
+  const date = h("input", { type: "date", max: chinaDay(), "aria-label": "成交日期", required: "" });
+  date.value = chinaDay();
+  const summary = h("p", { class: "exec-amt num", "aria-live": "polite" });
+  const assets = Object.keys(ASSET).sort((left, right) =>
+    Number(!advice.moves?.some((m) => m.asset === left)) - Number(!advice.moves?.some((m) => m.asset === right)));
+  const rows = assets.map((asset) => {
+    const move = advice.moves?.find((m) => m.asset === asset);
+    const direction = h("select", { "aria-label": `${ASSET[asset]} 成交方向` },
+      h("option", { value: "1", text: "买入" }), h("option", { value: "-1", text: "卖出" }));
+    direction.value = move?.move < 0 ? "-1" : "1";
+    const amount = h("input", { class: "exec-amount", inputmode: "decimal", placeholder: "实际成交额", "aria-label": `${ASSET[asset]} 实际成交额` });
+    const fee = h("input", { inputmode: "decimal", placeholder: "费用（元）", "aria-label": `${ASSET[asset]} 费用` });
+    const proceedsAvailable = h("input", { type: "checkbox" });
+    const settlement = h("label", { class: "hint" }, proceedsAvailable, " 卖出款已可用");
+    settlement.hidden = direction.value !== "-1";
+    const label = move ? `${state.mode === "live" ? "测算" : "计划"} ${move.move > 0 ? "买入" : "卖出"} ${money(Math.abs(move.amount))} 元` : "可记录实际成交";
+    const row = h("div", { class: "exec-row", "data-asset": asset },
+      h("div", { class: "exec-what" }, h("b", { text: ASSET[asset] }), h("span", { text: label })),
+      h("div", { class: "exec-controls" }, direction, h("div", { class: "field" }, amount, h("i", { text: "元" })), h("div", { class: "field" }, fee), settlement));
+    return { asset, move, direction, amount, fee, proceedsAvailable, settlement, row };
   });
-  const summary = h("p", { class: "exec-amt num" });
-  $("#execRows").replaceChildren(...rows, summary);
   function readNext() {
-    const next = { ...r.v };
-    for (const row of rows) {
-      const asset = row.dataset.asset;
-      const key = asset === "hs300" ? "hs" : "div";
-      const dir = row.querySelector("[aria-pressed=true]").dataset.dir;
-      const amount = Number(row.querySelector(".exec-amount").value);
-      if (!Number.isFinite(amount) || amount <= 0) return { pending: true };
-      const sign = dir === "buy" ? 1 : -1;
-      if (sign < 0 && amount > next[key]) return { error: `${ASSET[asset]}卖出金额超过当前持仓` };
-      next[key] += sign * amount;
-      next.cash -= sign * amount;
-      if (asset === "h30269" && sign < 0) next.tac = Math.max(0, Math.min(next.div, next.tac - amount));
-    }
-    if (next.cash < 0) return { error: "现金不足，请检查金额" };
-    return { next };
+    if (!date.value || date.value > chinaDay()) return { error: "请输入已经发生的成交日期。" };
+    const fills = rows.filter((row) => row.amount.value.trim() || row.fee.value.trim()).map((row) => ({
+      asset: row.asset, direction: Number(row.direction.value), amount: Number(row.amount.value),
+      fee: Number(row.fee.value), suggested_amount: row.move?.amount ?? null, proceedsAvailable: row.proceedsAvailable.checked,
+    }));
+    return { ...applyPortfolioFills(positions.value, fills, { tacticalLimit }), trade_date: date.value };
   }
   function update() {
-    const state_ = readNext();
-    summary.textContent = state_.pending ? "填入每笔实际成交金额后，这里显示执行后的结构。"
-      : state_.error || `执行后 沪深300 ${pct(state_.next.hs / r.total)} · 红利低波 ${pct(state_.next.div / r.total)} · 现金 ${pct(state_.next.cash / r.total)}`;
+    const result = readNext();
+    if (result.pending || result.error) {
+      summary.textContent = result.error || "只填写已经成交的项目。";
+      return;
+    }
+    const { next, total } = result;
+    const buffer = 1 - (advice.plan?.budgets.maxTotal ?? 0.9);
+    const cash = next.cash / total;
+    summary.textContent = `记账后 沪深300 ${pct(next.hs / total)} · 红利低波 ${pct(next.div / total)} · 现金 ${money(next.cash)} 元（${pct(cash)}）`;
+    if (next.pending > 0) summary.textContent += ` · 待到账 ${money(next.pending)} 元`;
+    if (cash < buffer - 1e-9) summary.textContent += `。现金低于 ${pct(buffer, 0)} 预留线。`;
+    if (result.coreSold > 0) summary.textContent += `。本次卖出含红利核心仓 ${money(result.coreSold)} 元。`;
+    if (result.unknownTactical) summary.textContent += "。红利战术仓待核对填写。";
+    else if (result.items.some((item) => item.asset === "h30269")) summary.textContent += `。其中红利战术仓 ${money(next.tac)} 元。`;
   }
+  for (const row of rows) {
+    row.direction.addEventListener("change", () => {
+      row.settlement.hidden = row.direction.value !== "-1";
+      row.proceedsAvailable.checked = false;
+      update();
+    });
+    row.proceedsAvailable.addEventListener("change", update);
+    row.amount.addEventListener("input", update);
+    row.fee.addEventListener("input", update);
+  }
+  date.addEventListener("change", update);
+  $("#execRows").replaceChildren(h("label", { class: "hint" }, "成交日期 ", date), ...rows.map((row) => row.row), summary);
   update();
-  return { rows, readNext };
+  return { readNext, focus: () => rows[0].amount.focus(), positions: positions.value, book: JSON.stringify(readBook()), mode: state.mode };
 }
 
 function openExec() {
+  const positions = portfolioAmounts(readInputs());
+  if (positions.error) return;
+  clearTimeout(timer);
   const data = dataFor(state.mode);
-  const r = compute(data);
-  if (!r.ok || !r.moves.length) return;
-  state.sheet = execSheet(r);
+  state.sheet = execSheet(positions, compute(data), data);
   $("#exec").hidden = false;
   $("#actionRow").hidden = true;
-  state.sheet.rows[0].querySelector(".exec-amount").focus();
+  state.sheet.focus();
 }
 
 function recordExecution() {
-  const data = dataFor(state.mode);
-  const r = compute(data);
-  if (!r.ok || !state.sheet) return;
+  if (!state.sheet) return;
+  const book = readBook();
+  const current = portfolioAmounts(readInputs());
+  if (JSON.stringify(book) !== state.sheet.book || !samePortfolioAmounts(current.value, state.sheet.positions)) {
+    toast("持仓或成交记录有变动，请重新打开记账表。", $("#exec"));
+    return;
+  }
   const result = state.sheet.readNext();
-  if (result.pending) {
-    toast("先填实际成交金额");
+  if (result.pending || result.error) {
+    toast(result.error || "请填写一笔实际成交金额。", $("#exec"));
     return;
   }
-  if (result.error) {
-    toast(result.error);
-    return;
-  }
-  const next = result.next;
-  const items = r.moves.map((m) => {
-    const row = state.sheet.rows.find((x) => x.dataset.asset === m.asset);
-    const sign = row.querySelector("[aria-pressed=true]").dataset.dir === "buy" ? 1 : -1;
-    return { asset: m.asset, mode: state.mode, suggested_amount: m.amount, amount: sign * Number(row.querySelector(".exec-amount").value) };
-  });
-  next.tac = Math.min(next.tac, next.div);
-  const list = store.get(KEYS.exec, []);
-  list.push({ t: Date.now(), total: r.total, before: r.v, after: next, items });
-  store.set(KEYS.exec, list.slice(-60));
-  state.sheet = null;
-  writeInputs(next);
-  saveInputs();
+  const entry = {
+    t: Date.now(), trade_date: result.trade_date, before: result.before, after: result.next,
+    items: result.items.map((item) => ({ ...item, mode: state.sheet.mode })),
+  };
+  if (!writeBook({ positions: result.next, trades: [...book.trades, entry] })) return;
+  writeInputs(result.next);
   render();
-  festive.celebrate("已记录执行");
+  festive.celebrate("已记录成交");
 }
 
 function undoLast() {
-  const list = store.get(KEYS.exec, []);
-  const last = list.pop();
+  const book = readBook();
+  const last = book.trades.at(-1);
   if (!last) return;
-  store.set(KEYS.exec, list);
+  const current = portfolioAmounts(readInputs());
+  if (!samePortfolioAmounts(current.value, last.after) && !confirm("当前持仓和这笔成交后的记录不同。仍要恢复到成交前的金额？")) return;
+  if (!writeBook({ positions: last.before, trades: book.trades.slice(0, -1) })) return;
   writeInputs(last.before);
-  saveInputs();
   render();
-  toast("已撤销上一条执行");
+  toast("已撤销上一条成交");
 }
 
 let timer;
 for (const el of Object.values(inputs)) {
   el.addEventListener("input", () => {
     clearTimeout(timer);
-    timer = setTimeout(() => { saveInputs(); render(); }, 220);
+    const before = JSON.stringify(readBook());
+    timer = setTimeout(() => {
+      const book = readBook();
+      if (before !== JSON.stringify(book)) return;
+      const snapshot = portfolioAmounts(readInputs());
+      if (!snapshot.error) writeBook({ ...book, positions: snapshot.value });
+      render();
+    }, 220);
   });
 }
+$("#form").addEventListener("submit", (event) => event.preventDefault());
+window.addEventListener("storage", (event) => {
+  if (event.key !== BOOK_KEY) return;
+  clearTimeout(timer);
+  writeInputs(readBook().positions);
+  render();
+});
+setInterval(() => {
+  if (state.sheet || !state.hs300 || state.failed) return;
+  if (state.freshness !== freshness()) render();
+}, 30_000);
+
 for (const button of $$(".mode [data-mode]")) {
   button.addEventListener("click", () => {
     if (button.disabled || button.dataset.mode === state.mode) return;
     state.mode = button.dataset.mode;
-    state.picked = true;
     viewTransition(render);
   });
 }
 $("#execBtn").addEventListener("click", openExec);
 $("#execCancel").addEventListener("click", () => { $("#exec").hidden = true; render(); });
 $("#exec").addEventListener("submit", (event) => { event.preventDefault(); recordExecution(); });
-$("#clearLog").addEventListener("click", () => { store.set(KEYS.exec, []); render(); toast("执行记录已清空"); });
+$("#clearLog").addEventListener("click", () => {
+  const book = readBook();
+  if (!book.trades.length || !confirm("清空本机成交记录会重置同向冷却。当前持仓金额将保留。确认清空？")) return;
+  if (writeBook({ ...book, trades: [] })) render();
+});
 $("#refresh").addEventListener("click", () => load({ announce: true }));
 $("#mbBtn").addEventListener("click", () => {
   $("#position").scrollIntoView({ behavior: "smooth", block: "start" });
@@ -559,6 +536,6 @@ if ("IntersectionObserver" in window) {
     .observe($("#action"));
 }
 
-renderFailure();
+render();
 load();
 reveal();

@@ -1,8 +1,9 @@
 import { calculatePosition } from "/static/hs300-position.js";
 import {
-  $, $$, h, money, pct, day, num, store, getJson, sessionsSince, stamp, cooldownNote, logRows,
-  bindAmbient, bindMobileBar, roll, viewTransition, toast, reveal, initFestive, COOLDOWN_SESSIONS,
+  $, $$, h, money, pct, day, num, store, getJson, stamp, logRows,
+  bindAmbient, bindMobileBar, roll, viewTransition, toast, reveal, initFestive,
 } from "/static/v2/desk.js";
+import { closeHs300Usable, liveHs300Usable, chinaDay, cooldownText, observedSessions, recentSameDirection } from "/static/v2/decision.js";
 import { renderChart } from "/static/v2/chart.js";
 
 const festive = initFestive();
@@ -19,7 +20,7 @@ const state = { data: null, flows: null, view: "close", liveAvailable: false, pi
 const inputs = { pos: $("#inPos"), budget: $("#inBudget") };
 for (const [key, el] of Object.entries(inputs)) {
   const saved = store.get(KEYS[key], null);
-  if (saved !== null && saved !== 0) el.value = String(saved);
+  if (saved !== null) el.value = String(saved);
 }
 const readInputs = () => ({
   pos: inputs.pos.value.trim() === "" ? null : Number(inputs.pos.value),
@@ -38,7 +39,8 @@ function compute() {
   const result = calculatePosition(state.data, String(v.pos), v.budget === null ? "" : String(v.budget),
     { mode: state.view === "live" ? "intraday" : "settled_review" });
   if (!result.valid) return { ok: false, why: result.reason, v };
-  return { ok: true, result, v };
+  const cooldown = recentSameDirection(store.get(KEYS.exec, []), "hs300", Math.sign(result.overall.move), observedSessions(state.data));
+  return { ok: true, result, v, cooldown };
 }
 
 function currentWindows() {
@@ -61,6 +63,7 @@ function describe(r) {
       chip: r.empty ? "待填仓位" : "请检查", amount: null, sub: r.empty ? signalLine() : r.why };
   }
   const p = r.result;
+  if (r.cooldown) return { state: "wait", what: "同向冷却中", chip: "等待收盘", amount: null, sub: cooldownText(r.cooldown) };
   const move = p.overall.move ?? 0;
   if (Math.abs(move) < 1e-9) {
     return { state: "hold", what: "今天不动", chip: "维持现仓", amount: null, sub: `现仓 ${pct(p.current)} · 现金 ${pct(1 - p.current)}` };
@@ -69,11 +72,11 @@ function describe(r) {
   const amount = r.v.budget === null
     ? { value: Math.abs(move) * 100, unit: "个百分点", text: (Math.abs(move) * 100).toFixed(1) }
     : { value: Math.abs(p.overall.moveAmount), unit: "元", text: money(Math.abs(p.overall.moveAmount)) };
-  const ready = p.canAct;
+  const ready = state.view === "close" && p.canAct && closeHs300Usable(state.data);
   return {
     state: ready ? (move > 0 ? "buy" : "sell") : "wait",
-    what: `沪深300 ${dir}`,
-    chip: ready ? (state.view === "live" ? "参考 · 可执行" : "可执行") : "待确认",
+    what: `${ready ? "" : "测算 "}沪深300 ${dir}`,
+    chip: ready ? "收盘计划" : state.view === "live" ? "盘中测算" : "待确认",
     amount,
     sub: `调整后 ${pct(p.overall.after)} · 现金 ${pct(1 - p.overall.after)}${ready ? "" : `；${p.reasons.join("；")}`}`,
   };
@@ -90,18 +93,17 @@ function buildReasons(r) {
   if (r.ok && r.result.reentry) {
     items.push({ n: 1, name: "回补", text: `三个窗口${live ? "按当前报价" : `连续 ${rep.floor_positive_closes} 个收盘日`}都支持持仓，最保守窗口给 ${pct(rep.target_exposure)}；你的仓位在 ${pct(rep.flat_threshold, 0)} 以内，所以补首档。` });
   } else if (r.ok && r.result.agreed) {
-    items.push({ n: 1, name: "三窗口", text: `目标一致 ${pct(r.result.overall.target)}，本次走一档。` });
+    items.push({ n: 1, name: "三窗口", text: `三窗口目标 ${pct(r.result.overall.target)}。${r.result.canAct && !r.cooldown && !live ? "本次计划走一档。" : ""}` });
   } else {
     items.push({ n: 1, name: "三窗口", text: values.length === 3 ? `分歧（${pct(Math.min(...values))}～${pct(Math.max(...values))}），维持现仓。` : "数据不足，暂不生成动作。" });
   }
   const pe = windows.full?.pe_percentile ?? d.pe_percentile;
   const erp = windows.full?.erp_percentile ?? d.erp_percentile;
   const rung = LADDER.find((x) => pe >= x.min) || LADDER.at(-1);
-  items.push({ n: 2, name: "估值", text: `PE ${num(d.pe)}（分位 ${pct(pe / 100, 1)}），对应阶梯上限 ${pct(rung.exposure)}；ERP ${pct(d.erp / 100, 2)}（分位 ${pct(erp / 100, 1)}）。` });
+  items.push({ n: 2, name: "估值", text: `PE ${num(d.pe)}（分位 ${pct(pe / 100, 1)}），对应阶梯上限 ${pct(rung.exposure)}；盈利收益率与国债利差 ${pct(d.erp / 100, 2)}（分位 ${pct(erp / 100, 1)}）。` });
   if (r.ok) {
     items.push({ n: 3, name: "现金", text: `调整后现金 ${pct(1 - r.result.overall.after)}。` });
-    const sessions = Math.abs(r.result.overall.move) > 1e-9 ? cooldownNote(store.get(KEYS.exec, []), "hs300", Math.sign(r.result.overall.move)) : null;
-    if (sessions !== null) items.push({ n: "!", warn: true, name: "冷却提醒", text: `距上次同向执行只有 ${sessions} 个交易日，建议等满 ${COOLDOWN_SESSIONS} 个再动。` });
+    if (r.cooldown) items.push({ n: "!", warn: true, name: "同向冷却", text: cooldownText(r.cooldown) });
   } else items.push({ n: 3, name: "现金", text: "填入后显示调整后的现金比例。" });
   return items;
 }
@@ -123,7 +125,7 @@ function renderAction(r) {
   }
   $("#sub").textContent = d.sub;
   $("#bars").hidden = !r.ok;
-  if (r.ok) {
+  if (r.ok && !r.cooldown) {
     const p = r.result;
     for (const [bar, weight] of [[$("#barNow"), p.current], [$("#barAfter"), p.overall.after]]) {
       bar.querySelector(".hs").style.width = pct(weight);
@@ -135,7 +137,7 @@ function renderAction(r) {
   }
   $("#reasons").replaceChildren(...buildReasons(r).map((item) => h("li", { class: item.warn ? "warn" : null },
     h("span", { class: "ico", text: String(item.n) }), h("div", {}, h("b", { text: item.name }), `：${item.text}`))));
-  $("#actionRow").hidden = !(r.ok && Math.abs(r.result.overall.move ?? 0) > 1e-9);
+  $("#actionRow").hidden = !(r.ok && !r.cooldown && Math.abs(r.result.overall.move ?? 0) > 1e-9);
   $("#exec").hidden = true;
   $("#mbText").textContent = d.amount ? `${d.what} ${d.amount.text} ${d.amount.unit}` : d.what;
 }
@@ -150,7 +152,7 @@ function renderLog() {
   const list = store.get(KEYS.exec, []);
   $("#execLog").replaceChildren(...logRows(list, describeLog));
   const last = list.at(-1);
-  $("#lastChange").textContent = last ? `上次执行：${sessionsSince(last.t) === 0 ? "今天" : `${sessionsSince(last.t)} 个交易日前`}` : "";
+  $("#lastChange").textContent = last ? `最近记录 ${chinaDay(last.t)}` : "";
   const line = $("#lastExec");
   line.hidden = !last;
   if (last) {
@@ -214,7 +216,7 @@ function renderEvidence() {
       row(["点位", hasLive ? num(a.price) : "--", num(d.price_index?.level)]),
       row(["PE", hasLive ? num(a.pe) : "--", num(d.pe)]),
       row(["PE 分位", hasLive ? pct((a.pe_percentile ?? 0) / 100, 1) : "--", pct((d.pe_percentile ?? 0) / 100, 1)]),
-      row(["ERP", hasLive ? pct((a.erp ?? 0) / 100, 2) : "--", pct((d.erp ?? 0) / 100, 2)]),
+      row(["盈利收益率 − 国债", hasLive ? pct((a.erp ?? 0) / 100, 2) : "--", pct((d.erp ?? 0) / 100, 2)]),
       row(["ERP 分位", hasLive ? pct((a.erp_percentile ?? 0) / 100, 1) : "--", pct((d.erp_percentile ?? 0) / 100, 1)])));
   $("#levels").append(h("p", { class: "note", text: levels.assumption || "观察线按当前盈利与利率估算，实际数据更新后重算。" }));
 
@@ -228,7 +230,7 @@ function renderEvidence() {
     tile("调仓次数", String(bt.trades ?? "--")),
     tile("平均仓位", pct(bt.avg_exposure ?? 0)),
     tile("锁死天数", `${bt.locked_days ?? "--"} 天`));
-  $("#histNote").textContent = "收盘出信号、次日收盘成交，含 ETF 年费 0.20%、现金年化 1.80%、单边 5bp。参数在同一段历史里检验过，不是样本外业绩。";
+  $("#histNote").textContent = "收盘出信号、次日收盘成交，含 ETF 年费 0.20%、现金年化 1.80%、单边 5bp。结果来自样本内历史模拟。";
   const rep = d.reentry_repair || {};
   const fact = (label, value) => h("div", {}, h("dt", { text: label }), h("dd", { class: "num", text: value }));
   $("#repairFacts").replaceChildren(
@@ -265,7 +267,7 @@ function renderFlows() {
 function renderStatus() {
   const live = state.view === "live";
   const a = state.data.analysis || {};
-  $("#statusText").textContent = live ? `盘中 ${a.time || ""} · 报价 ${num(a.price)}` : `收盘 ${day(state.data.as_of)} · 数据已确认`;
+  $("#statusText").textContent = live ? `盘中 ${a.time || ""} · 报价 ${num(a.price)}` : `收盘 ${day(state.data.as_of)} · ${closeHs300Usable(state.data) ? "已确认" : "待核验"}`;
   const liveButton = $(".view [data-view=live]");
   liveButton.disabled = !state.liveAvailable;
   liveButton.title = state.liveAvailable ? "" : "非交易时段或报价不可用";
@@ -288,10 +290,12 @@ function renderFailure() {
 }
 
 function render() {
-  if (!state.data) {
+  if (state.failed || !state.data) {
     renderFailure();
     return;
   }
+  state.liveAvailable = liveHs300Usable(state.data);
+  if (state.view === "live" && !state.liveAvailable) state.view = "close";
   renderAction(compute());
   renderLog();
   renderEvidence();
@@ -306,7 +310,7 @@ async function load({ announce = false } = {}) {
     state.data = await getJson("/api/hs300/dashboard");
     state.failed = false;
     state.error = "";
-    state.liveAvailable = state.data.analysis?.quality?.can_decide === true;
+    state.liveAvailable = liveHs300Usable(state.data);
     if (!state.picked) state.view = state.liveAvailable ? "live" : "close";
     else if (state.view === "live" && !state.liveAvailable) state.view = "close";
     if (announce) toast(`已刷新 · ${state.view === "live" ? `报价 ${state.data.analysis.time}` : `收盘 ${day(state.data.as_of)}`}`);
@@ -367,7 +371,7 @@ function execSheet(r) {
 
 function openExec() {
   const r = compute();
-  if (!r.ok || Math.abs(r.result.overall.move ?? 0) < 1e-9) return;
+  if (!r.ok || r.cooldown || Math.abs(r.result.overall.move ?? 0) < 1e-9) return;
   state.sheet = execSheet(r);
   $("#exec").hidden = false;
   $("#actionRow").hidden = true;
@@ -391,7 +395,7 @@ function recordExecution() {
     items: [{ asset: "hs300", mode: state.view, suggested_amount: r.result.overall.moveAmount, amount: result.amount }] });
   store.set(KEYS.exec, list.slice(-60));
   state.sheet = null;
-  inputs.pos.value = String(Number(result.next.pos.toFixed(2)));
+  inputs.pos.value = String(Number(result.next.pos.toFixed(8)));
   saveInputs();
   render();
   festive.celebrate("已记录执行");

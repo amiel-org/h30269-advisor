@@ -50,6 +50,7 @@ def overheat_metrics(**changes):
         relative_spread_pct=8.0,
         beta_adjusted_spread_pct=8.0,
         target_40d_return_pct=6.0,
+        target_120d_return_pct=10.0,
         distance_ma250_pct=2.0,
         beta_consensus={
             "consistent": True,
@@ -187,6 +188,14 @@ class RuleTests(unittest.TestCase):
         self.assertEqual(result["action_code"], "overheat_protected")
         self.assertEqual(result["execution"]["pct"], 0)
 
+    def test_missing_120_day_return_blocks_reduction(self):
+        sample = overheat_metrics()
+        del sample["target_120d_return_pct"]
+        evaluation = advisor.evaluate_rules(sample, {"blockers": [], "warnings": []}, CONFIG)
+        self.assertEqual(evaluation["action_code"], "overheat_protected")
+        self.assertEqual(evaluation["execution"]["pct"], 0)
+        self.assertIn("120日涨幅数据缺失", evaluation["reason"])
+
     def test_relative_overheat_without_absolute_gain_never_reduces(self):
         quality = {"blockers": [], "warnings": []}
         result = advisor.evaluate_rules(
@@ -228,8 +237,9 @@ class RuleTests(unittest.TestCase):
             quality,
             CONFIG,
         )
-        self.assertEqual(result["action_code"], "reduce_tactical_5")
-        self.assertEqual(result["execution"]["pct"], 5)
+        planned = CONFIG["execution"]["reduce_pct"]
+        self.assertEqual(result["action_code"], f"reduce_tactical_{planned}")
+        self.assertEqual(result["execution"]["pct"], planned)
         self.assertEqual(result["execution"]["core_action"], "不动")
 
     def test_core_review_requires_five_closes_ten_percent_and_weak_value(self):
@@ -252,7 +262,7 @@ class RuleTests(unittest.TestCase):
             CONFIG,
         )
         self.assertEqual(result["action_code"], "reduce_core_review")
-        self.assertEqual(result["execution"]["core_action"], "降档复核")
+        self.assertEqual(result["execution"]["core_action"], "降档复核（保留45%底仓）")
 
     def test_confirmed_signal_allows_intraday_tactical_reduction_with_close_review(self):
         quality = {"blockers": [], "warnings": []}
@@ -272,7 +282,7 @@ class RuleTests(unittest.TestCase):
             CONFIG,
         )
         self.assertEqual(result["action_code"], "reduce_ready")
-        self.assertEqual(result["execution"]["pct"], 5)
+        self.assertEqual(result["execution"]["pct"], CONFIG["execution"]["reduce_pct"])
         self.assertEqual(result["execution"]["timing"], "盘中条件执行，收盘复核")
 
     def test_five_to_seven_only_pauses_additions(self):

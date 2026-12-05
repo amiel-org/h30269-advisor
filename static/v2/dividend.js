@@ -1,8 +1,9 @@
 import { calculateH30269Position } from "/static/h30269-position.js";
 import {
-  $, $$, h, money, pct, day, num, store, getJson, sessionsSince, stamp, cooldownNote, logRows,
-  bindAmbient, bindMobileBar, roll, viewTransition, toast, reveal, initFestive, COOLDOWN_SESSIONS,
+  $, $$, h, money, pct, day, num, store, getJson, stamp, logRows,
+  bindAmbient, bindMobileBar, roll, viewTransition, toast, reveal, initFestive,
 } from "/static/v2/desk.js";
+import { chinaDay, cooldownText, observedSessions, recentSameDirection, liveQuoteUsable } from "/static/v2/decision.js";
 import { renderChart } from "/static/v2/chart.js";
 
 const festive = initFestive();
@@ -16,7 +17,7 @@ const state = { payload: null, failed: false, error: "", busy: false, range: 132
 const inputs = { current: $("#inCurrent"), tactical: $("#inTactical"), budget: $("#inBudget") };
 for (const [key, el] of Object.entries(inputs)) {
   const saved = store.get(KEYS[key], null);
-  if (saved !== null && saved !== 0) el.value = String(saved);
+  if (saved !== null) el.value = String(saved);
 }
 const readInputs = () => ({
   current: inputs.current.value.trim() === "" ? null : Number(inputs.current.value),
@@ -40,7 +41,10 @@ function compute() {
   if (v.budget !== null && (!Number.isFinite(v.budget) || v.budget <= 0)) return { ok: false, why: "资金池金额需大于 0，或留空只看比例。", v };
   const plan = calculateH30269Position(result(), String(v.current), String(v.tactical), v.budget === null ? "" : String(v.budget));
   if (!plan.valid) return { ok: false, why: plan.reason, v };
-  return { ok: true, plan, v };
+  const provisional = metrics().quote_status === "盘中" ? metrics().trade_date : null;
+  const closingDates = (state.payload?.chart?.candles || []).filter((row) => row.time !== provisional).map((row) => row.time);
+  const cooldown = recentSameDirection(store.get(KEYS.exec, []), "h30269", Math.sign(plan.move), observedSessions(null, closingDates));
+  return { ok: true, plan, v, cooldown };
 }
 
 function describe(r) {
@@ -49,17 +53,20 @@ function describe(r) {
       chip: r.empty ? "待填仓位" : "请检查", amount: null, sub: r.empty ? `${evaluation().decision || ""}。${evaluation().reason || ""}` : r.why };
   }
   const p = r.plan;
+  if (r.cooldown) return { state: "wait", what: "同向冷却中", chip: "等待收盘", amount: null, sub: cooldownText(r.cooldown) };
   if (Math.abs(p.move) < 1e-9) {
     return { state: "hold", what: "今天不动", chip: "维持现仓", amount: null, sub: `总仓位 ${pct(p.current)} · 战术仓 ${pct(p.tactical)} · 现金 ${pct(1 - p.current)}` };
   }
   const amount = r.v.budget === null
     ? { value: Math.abs(p.move) * 100, unit: "个百分点", text: (Math.abs(p.move) * 100).toFixed(1) }
     : { value: Math.abs(p.moveAmount), unit: "元", text: money(Math.abs(p.moveAmount)) };
-  const ready = p.canExecute || p.reviewReady;
+  const target = result().sources?.target;
+  const currentQuote = target?.quote_status !== "盘中" || liveQuoteUsable(metrics().trade_date, target.quote_time);
+  const ready = currentQuote && (p.canExecute || p.reviewReady);
   return {
-    state: ready ? (p.move > 0 ? "buy" : "sell") : "wait",
-    what: `红利低波 ${p.move > 0 ? "买入" : "卖出"}`,
-    chip: p.canExecute ? "盘中可执行" : p.reviewReady ? "收盘复核" : "仅试算",
+    state: ready && !p.canExecute ? (p.move > 0 ? "buy" : "sell") : "wait",
+    what: `${ready && !p.canExecute ? "" : "测算 "}红利低波 ${p.move > 0 ? "买入" : "卖出"}`,
+    chip: !ready ? "仅试算" : p.canExecute ? "盘中测算" : "收盘复核",
     amount,
     sub: `执行后 总仓位 ${pct(p.after)} · 战术仓 ${pct(p.tacticalAfter)} · 现金 ${pct(1 - p.after)}${ready ? "" : `；${p.reason}`}`,
   };
@@ -70,12 +77,12 @@ function buildReasons(r) {
   const ev = evaluation();
   const items = [];
   items.push({ n: 1, name: "信号", text: `${ev.decision || "--"}。${ev.reason || ""}` });
-  if (r.ok) {
+  if (r.ok && !r.cooldown) {
     const p = r.plan;
     items.push({ n: 2, name: "核心与战术", text: `核心仓 ${pct(p.coreAfter)}（上限 70%，保护线 45%），战术仓 ${pct(p.tacticalAfter)}（上限 30%），总仓重仓线 80%。` });
     items.push({ n: 3, name: "现金", text: `调整后现金 ${pct(1 - p.after)}。` });
-    const sessions = Math.abs(p.move) > 1e-9 ? cooldownNote(store.get(KEYS.exec, []), "h30269", Math.sign(p.move)) : null;
-    if (sessions !== null) items.push({ n: "!", warn: true, name: "冷却提醒", text: `距上次同向执行只有 ${sessions} 个交易日，建议等满 ${COOLDOWN_SESSIONS} 个再动。` });
+  } else if (r.cooldown) {
+    items.push({ n: "!", warn: true, name: "同向冷却", text: cooldownText(r.cooldown) });
   } else {
     items.push({ n: 2, name: "估值与股债", text: `PE 分位 ${pct((m.pe_percentile ?? 0) / 100, 1)} · ${m.bond_support || "--"} · 股债利差 ${pct((m.equity_bond_spread_pct ?? 0) / 100, 2)}。` });
     items.push({ n: 3, name: "现金", text: "填入后显示调整后的结构。" });
@@ -98,7 +105,7 @@ function renderAction(r) {
   }
   $("#sub").textContent = d.sub;
   $("#bars").hidden = !r.ok;
-  if (r.ok) {
+  if (r.ok && !r.cooldown) {
     const p = r.plan;
     for (const [bar, core, tactical] of [[$("#barNow"), p.core, p.tactical], [$("#barAfter"), p.coreAfter, p.tacticalAfter]]) {
       bar.querySelector(".hs").style.width = pct(core);
@@ -112,7 +119,7 @@ function renderAction(r) {
   }
   $("#reasons").replaceChildren(...buildReasons(r).map((item) => h("li", { class: item.warn ? "warn" : null },
     h("span", { class: "ico", text: String(item.n) }), h("div", {}, h("b", { text: item.name }), `：${item.text}`))));
-  $("#actionRow").hidden = !(r.ok && Math.abs(r.plan.move) > 1e-9);
+  $("#actionRow").hidden = !(r.ok && !r.cooldown && Math.abs(r.plan.move) > 1e-9);
   $("#exec").hidden = true;
   $("#mbText").textContent = d.amount ? `${d.what} ${d.amount.text} ${d.amount.unit}` : d.what;
 }
@@ -127,7 +134,7 @@ function renderLog() {
   const list = store.get(KEYS.exec, []);
   $("#execLog").replaceChildren(...logRows(list, describeLog));
   const last = list.at(-1);
-  $("#lastChange").textContent = last ? `上次执行：${sessionsSince(last.t) === 0 ? "今天" : `${sessionsSince(last.t)} 个交易日前`}` : "";
+  $("#lastChange").textContent = last ? `最近记录 ${chinaDay(last.t)}` : "";
   const line = $("#lastExec");
   line.hidden = !last;
   if (last) {
@@ -243,7 +250,7 @@ function renderFailure() {
 }
 
 function render() {
-  if (!state.payload) {
+  if (state.failed || !state.payload) {
     renderFailure();
     return;
   }
@@ -330,7 +337,7 @@ function execSheet(r) {
 
 function openExec() {
   const r = compute();
-  if (!r.ok || Math.abs(r.plan.move) < 1e-9) return;
+  if (!r.ok || r.cooldown || Math.abs(r.plan.move) < 1e-9) return;
   state.sheet = execSheet(r);
   $("#exec").hidden = false;
   $("#actionRow").hidden = true;
@@ -354,8 +361,8 @@ function recordExecution() {
     items: [{ asset: "h30269", suggested_amount: r.plan.moveAmount, amount: next.amount }] });
   store.set(KEYS.exec, list.slice(-60));
   state.sheet = null;
-  inputs.current.value = String(Number(next.next.current.toFixed(2)));
-  inputs.tactical.value = String(Number(next.next.tactical.toFixed(2)));
+  inputs.current.value = String(Number(next.next.current.toFixed(8)));
+  inputs.tactical.value = String(Number(next.next.tactical.toFixed(8)));
   saveInputs();
   render();
   festive.celebrate("已记录执行");

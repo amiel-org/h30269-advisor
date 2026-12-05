@@ -862,7 +862,9 @@ export function evaluateRules(metrics, quality) {
   const aboveYear = metrics.distance_ma250_pct >= Number(sell.ma250_distance_min);
   const highAboveYear = metrics.distance_ma250_pct >= Number(sell.core_ma250_distance_min);
   const absoluteGain = metrics.target_40d_return_pct >= Number(sell.target_40d_return_min);
-  const ownGain120 = metrics.target_120d_return_pct >= Number(sell.target_120d_return_min || 0);
+  const ownReturn120 = metrics.target_120d_return_pct;
+  const minReturn120 = Number(sell.target_120d_return_min || 0);
+  const ownGain120 = Number.isFinite(ownReturn120) && ownReturn120 >= minReturn120;
   const supportOk = new Set(["股债强支撑", "股债有支撑", "中性"]).has(support);
   const buyPct = buyTrancheForZone(zone);
 
@@ -887,7 +889,12 @@ export function evaluateRules(metrics, quality) {
     const reducePct = Number(config.execution.reduce_pct);
     if (!consensus.robust_overheat) return ruleResult("beta_window_conflict", "持有，Beta窗口分歧", "5年主信号进入相对过热区，但2年、3年、5年结果未全部达到7%，不执行卖出", { confirmed: false, scope: "战术仓", timing: "等待多窗口一致" });
     if (!absoluteGain) return ruleResult("overheat_protected", "持有，暂停新增", `相对差已过热，但红利全收益40日仅${metrics.target_40d_return_pct.toFixed(2)}%，未达到5%绝对涨幅确认`, { confirmed: false, scope: "战术仓", planned_pct: reducePct, timing: "等待红利自身涨幅确认" });
-    if (!ownGain120) return ruleResult("overheat_protected", "持有，暂停新增", `相对差已过热，但红利全收益120日仅${metrics.target_120d_return_pct.toFixed(2)}%，未达到${Number(sell.target_120d_return_min || 0).toFixed(0)}%自身涨幅确认；大盘下跌造成的相对强势不算红利过热`, { confirmed: false, scope: "战术仓", planned_pct: reducePct, timing: "等待红利自身涨幅确认" });
+    if (!ownGain120) {
+      const reason = Number.isFinite(ownReturn120)
+        ? `红利全收益120日涨幅为${ownReturn120.toFixed(2)}%，低于${minReturn120.toFixed(0)}%的减仓确认门槛`
+        : "红利全收益120日涨幅数据缺失，等待数据后复核减仓";
+      return ruleResult("overheat_protected", "持有，暂停新增", reason, { confirmed: false, scope: "战术仓", planned_pct: reducePct, timing: "等待红利自身涨幅确认" });
+    }
     if (!aboveYear) return ruleResult("overheat_protected", "持有，年线下方保护", `相对差已过热，但全收益仍低于MA250 ${Math.abs(metrics.distance_ma250_pct).toFixed(2)}%，不执行卖出`, { confirmed: false, scope: "战术仓", planned_pct: reducePct, timing: "等待站上MA250" });
     if (!confirmation.confirmed) {
       const note = intraday ? "；当前盘中值不计入确认" : "";

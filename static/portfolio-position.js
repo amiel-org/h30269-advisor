@@ -9,7 +9,7 @@ function cleanZero(value) {
   return Math.abs(value) < 1e-9 ? 0 : value;
 }
 
-export function calculatePortfolioPosition(data, hs300PctText, h30269PctText, budgetText = "", { divTacticalPctText = "" } = {}) {
+export function calculatePortfolioPosition(data, hs300PctText, h30269PctText, budgetText = "", { divTacticalPctText = "", cooldown = {}, cashOnly = false, availableCash = null } = {}) {
   const hsRaw = String(hs300PctText ?? "").trim();
   const divRaw = String(h30269PctText ?? "").trim();
   if (!hsRaw || !divRaw) {
@@ -68,6 +68,7 @@ export function calculatePortfolioPosition(data, hs300PctText, h30269PctText, bu
   const curHs = hsPct / 100;
   const curDiv = divPct / 100;
   const curCash = Math.max(0, 1 - curHs - curDiv);
+  const liquidCash = Number.isFinite(availableCash) ? clamp(availableCash, 0, curCash) : curCash;
 
   // Compute smooth spillover factors using the user's real idle budget on each side
   const hsStandalone = hs.agreed && Number.isFinite(hs.consensus_exposure)
@@ -171,12 +172,22 @@ export function calculatePortfolioPosition(data, hs300PctText, h30269PctText, bu
     divReason = `红利低波当前状态「${div.decision || "持有"}」，维持现仓（防误杀保护）。`;
   }
 
+  const cooling = (asset, move) => cooldown[asset]?.[Math.sign(move)] ?? null;
+  if (moveHs !== 0 && cooling("hs300", moveHs)) {
+    hsReason = cooling("hs300", moveHs);
+    moveHs = 0;
+  }
+  if (moveDiv !== 0 && cooling("h30269", moveDiv)) {
+    divReason = cooling("h30269", moveDiv);
+    moveDiv = 0;
+  }
+
   // Preserve the reserve on new buys. A drift above a limit is surfaced as a risk review.
   if (curHs > maxHs + 1e-9 || curDiv > maxDiv + 1e-9) {
     reasons.push("实仓高于单资产配置上限，请复核持仓风险。");
   }
   if (moveDiv > 0 && moveDiv < 0.02 - 1e-9) moveDiv = 0;
-  const cashAfterSells = curCash - Math.min(0, moveHs) - Math.min(0, moveDiv);
+  const cashAfterSells = cashOnly ? liquidCash : liquidCash - Math.min(0, moveHs) - Math.min(0, moveDiv);
   const buyRoom = Math.max(0, cashAfterSells - (1 - maxTotal));
   const proposedBuys = Math.max(0, moveHs) + Math.max(0, moveDiv);
   const capTrimmed = proposedBuys > buyRoom + 1e-9;
@@ -195,6 +206,7 @@ export function calculatePortfolioPosition(data, hs300PctText, h30269PctText, bu
   afterDiv = clamp(curDiv + moveDiv, 0, 1);
   const afterCash = Math.max(0, 1 - afterHs - afterDiv);
   const netMove = cleanZero(moveHs + moveDiv);
+  const afterLiquid = Math.max(0, liquidCash - netMove);
   if (afterHs + afterDiv > maxTotal + 1e-9) {
     reasons.push(`调整后总权益仍高于 ${(maxTotal * 100).toFixed(0)}%，请复核风险。`);
   }
@@ -202,7 +214,7 @@ export function calculatePortfolioPosition(data, hs300PctText, h30269PctText, bu
   // ---- 4. Cross-sleeve funding flow guidance ----
   let crossFunded = 0;
   let fundingText = "本次无需跨池划转资金，继续保持双资产与现金缓冲。";
-  if ((moveHs > 0 && moveDiv < 0) || (moveHs < 0 && moveDiv > 0)) {
+  if (!cashOnly && ((moveHs > 0 && moveDiv < 0) || (moveHs < 0 && moveDiv > 0))) {
     const buyAmt = moveHs > 0 ? moveHs : moveDiv;
     const sellAmt = Math.abs(moveHs < 0 ? moveHs : moveDiv);
     crossFunded = Math.min(buyAmt, sellAmt);
@@ -211,19 +223,21 @@ export function calculatePortfolioPosition(data, hs300PctText, h30269PctText, bu
     const cashPart = cleanZero(buyAmt - sellAmt);
     const crossMoney = capital === null ? "" : `（约 ${(capital * crossFunded).toLocaleString("zh-CN", { maximumFractionDigits: 0 })} 元）`;
     fundingText = `先卖出${seller}，确认资金可用后，预计有 ${(crossFunded * 100).toFixed(1)}%${crossMoney} 可用于${buyer}加仓${cashPart > 0 ? `，差额 ${(cashPart * 100).toFixed(1)}% 由现金池补足` : cashPart < 0 ? `，剩余 ${(Math.abs(cashPart) * 100).toFixed(1)}% 回流现金缓冲池` : ""}。`;
+  } else if (cashOnly && Math.max(moveHs, moveDiv) > 0 && Math.min(moveHs, moveDiv) < 0) {
+    fundingText = "盘中买入测算仅使用现有现金，分别核对两项金额。";
   } else if (netMove > 0) {
-    fundingText = `资金来源：从权益预留现金池动用 ${(netMove * 100).toFixed(1)}%${capital === null ? "" : `（约 ${(capital * netMove).toLocaleString("zh-CN", { maximumFractionDigits: 0 })} 元）`}，调整后仍保留 ${(afterCash * 100).toFixed(1)}% 现金缓冲。`;
+    fundingText = `资金来源：从权益预留现金池动用 ${(netMove * 100).toFixed(1)}%${capital === null ? "" : `（约 ${(capital * netMove).toLocaleString("zh-CN", { maximumFractionDigits: 0 })} 元）`}，调整后仍保留 ${(afterLiquid * 100).toFixed(1)}% 现金缓冲。`;
   } else if (netMove < 0) {
-    fundingText = `资金去向：减仓回笼 ${(Math.abs(netMove) * 100).toFixed(1)}%${capital === null ? "" : `（约 ${(capital * Math.abs(netMove)).toLocaleString("zh-CN", { maximumFractionDigits: 0 })} 元）`} 进入权益现金池，现金缓冲升至 ${(afterCash * 100).toFixed(1)}%。`;
+    fundingText = `资金去向：减仓回笼 ${(Math.abs(netMove) * 100).toFixed(1)}%${capital === null ? "" : `（约 ${(capital * Math.abs(netMove)).toLocaleString("zh-CN", { maximumFractionDigits: 0 })} 元）`} 进入权益现金池，现金缓冲升至 ${(afterLiquid * 100).toFixed(1)}%。`;
   }
 
   return {
     valid: true,
     capital,
-    current: { hs300: curHs, h30269: curDiv, equity: curHs + curDiv, cash: curCash },
+    current: { hs300: curHs, h30269: curDiv, equity: curHs + curDiv, cash: curCash, availableCash: liquidCash },
     targets: { hs300: targetHs, h30269: targetDiv },
     moves: { hs300: moveHs, h30269: moveDiv, net: netMove, crossFunded },
-    after: { hs300: afterHs, h30269: afterDiv, equity: afterHs + afterDiv, cash: afterCash },
+    after: { hs300: afterHs, h30269: afterDiv, equity: afterHs + afterDiv, cash: afterCash, availableCash: afterLiquid },
     amounts: capital === null ? null : {
       curHs: capital * curHs,
       curDiv: capital * curDiv,

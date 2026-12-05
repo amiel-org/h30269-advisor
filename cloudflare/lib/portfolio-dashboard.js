@@ -138,6 +138,7 @@ export function assemblePortfolioDashboard(hs300Data, h30269Payload, now = new D
         execution: hEval.execution || { pct: 0, planned_pct: 0, scope: "无", core_action: "不动" },
         overheat: hOverheat,
         quote_status: hResult.sources?.target?.quote_status || "历史收盘",
+        quote_time: hResult.sources?.target?.quote_time ?? null,
         blocked: hBlocked,
         blockers: hQuality.blockers || [],
         confidence: hQuality.confidence || "中",

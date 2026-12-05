@@ -9,9 +9,11 @@ const output = join(root, "cloudflare-dist");
 
 // A syntax error prevents the entire module from executing, including its
 // error handler. Fail the build before such a script can reach production.
-for (const entry of readdirSync(source, { withFileTypes: true })) {
-  if (entry.isFile() && entry.name.endsWith(".js")) {
-    execFileSync(process.execPath, ["--check", join(source, entry.name)], { stdio: "inherit" });
+for (const folder of [source, join(source, "v2")]) {
+  for (const entry of readdirSync(folder, { withFileTypes: true })) {
+    if (entry.isFile() && entry.name.endsWith(".js")) {
+      execFileSync(process.execPath, ["--check", join(folder, entry.name)], { stdio: "inherit" });
+    }
   }
 }
 

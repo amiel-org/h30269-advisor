@@ -93,6 +93,10 @@ test("a benchmark crash cannot be mistaken for the dividend index overheating", 
   assert.equal(blocked.action_code, "overheat_protected");
   assert.equal(blocked.execution.pct, 0);
   assert.match(blocked.reason, /120日/);
+  const missing = evaluateRules({ ...base, target_120d_return_pct: null }, { blockers: [], warnings: [] });
+  assert.equal(missing.action_code, "overheat_protected");
+  assert.equal(missing.execution.pct, 0);
+  assert.match(missing.reason, /120日涨幅数据缺失/);
   const allowed = evaluateRules({ ...base, target_120d_return_pct: 9.4 }, { blockers: [], warnings: [] });
   assert.equal(allowed.action_code, "reduce_tactical_10");
   assert.equal(allowed.execution.pct, 10);

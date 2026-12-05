@@ -19,7 +19,6 @@ export const pct = (v, d = 1) => `${(v * 100).toFixed(d)}%`;
 export const pad = (n) => String(n).padStart(2, "0");
 export const day = (s) => (s && s.length === 8 ? `${s.slice(0, 4)}-${s.slice(4, 6)}-${s.slice(6, 8)}` : s);
 export const num = (v, d = 2) => (Number.isFinite(Number(v)) ? Number(v).toLocaleString("zh-CN", { minimumFractionDigits: d, maximumFractionDigits: d }) : "--");
-export const COOLDOWN_SESSIONS = 5; // portfolio/config.json rebalance.cooldown_trading_days
 
 export const store = {
   get(key, fallback) {
@@ -42,32 +41,9 @@ export async function getJson(path) {
   return body.data ?? body;
 }
 
-export function sessionsSince(t) {
-  const start = new Date(t);
-  const end = new Date();
-  start.setHours(0, 0, 0, 0);
-  end.setHours(0, 0, 0, 0);
-  let n = 0;
-  for (const d = new Date(start); d < end; d.setDate(d.getDate() + 1)) {
-    const weekday = d.getDay();
-    if (weekday >= 1 && weekday <= 5) n += 1;
-  }
-  return n;
-}
-
 export function stamp(t) {
   const d = new Date(t);
   return `${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
-}
-
-export function cooldownNote(list, asset, direction) {
-  for (let i = list.length - 1; i >= 0; i -= 1) {
-    const item = list[i].items.find((x) => x.asset === asset);
-    if (!item) continue;
-    const sessions = sessionsSince(list[i].t);
-    return Math.sign(item.amount) === direction && sessions < COOLDOWN_SESSIONS ? sessions : null;
-  }
-  return null;
 }
 
 export function logRows(list, describe) {

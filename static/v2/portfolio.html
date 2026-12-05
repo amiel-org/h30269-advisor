@@ -72,22 +72,22 @@
         <ul class="legend">
           <li><b style="background:var(--asset-hs)"></b>沪深300 <span class="num" id="lgHs"></span></li>
           <li><b style="background:var(--asset-div)"></b>红利低波 <span class="num" id="lgDv"></span></li>
-          <li><b style="background:var(--asset-cash)"></b>现金</li>
+          <li><b style="background:var(--asset-cash)"></b>现金和待到账</li>
         </ul>
       </div>
 
       <ol class="reasons" id="reasons"></ol>
 
       <div class="action-row" id="actionRow" hidden>
-        <button class="btn primary" id="execBtn" type="button">我已执行</button>
+        <button class="btn primary" id="execBtn" type="button">记实际成交</button>
       </div>
 
       <form class="exec" id="exec" hidden>
-        <h3>记录实际执行</h3>
-        <p class="hint">系统建议只是参考，按你实际成交的金额填写。</p>
+        <h3>记录已成交的交易</h3>
+        <p class="hint">以成交前的持仓和可用现金为基数。成交额填扣费前金额，未成交的行留空。</p>
         <div id="execRows"></div>
         <div class="exec-actions">
-          <button class="btn primary" type="submit">确认执行</button>
+          <button class="btn primary" type="submit">确认记账</button>
           <button class="btn ghost" id="execCancel" type="button">取消</button>
         </div>
       </form>
@@ -102,7 +102,8 @@
       <form class="fields" id="form" autocomplete="off">
         <label><span>沪深300</span><div class="field"><input id="inHs" inputmode="decimal" placeholder="0"><i>元</i></div></label>
         <label><span>红利低波</span><div class="field"><input id="inDiv" inputmode="decimal" placeholder="0"><i>元</i></div></label>
-        <label><span>可用现金</span><div class="field"><input id="inCash" inputmode="decimal" placeholder="0"><i>元</i></div></label>
+        <label><span>可用现金</span><div class="field"><input id="inCash" inputmode="decimal" placeholder="无现金填 0"><i>元</i></div></label>
+        <label><span>卖出待到账 <em>可留空</em></span><div class="field"><input id="inPending" inputmode="decimal" placeholder="0"><i>元</i></div></label>
         <label><span>其中红利战术仓 <em>减仓时填写</em></span><div class="field"><input id="inTac" inputmode="decimal" placeholder="可留空"><i>元</i></div></label>
       </form>
       <div class="log">
@@ -110,7 +111,7 @@
         <ul id="execLog"></ul>
         <button class="link" id="clearLog" type="button">清空记录</button>
       </div>
-      <p class="foot">输入和执行记录只保存在本机浏览器。</p>
+      <p class="foot">卖出款可用时，把对应金额从待到账转入可用现金。本页保存组合实仓和成交。两张单策略页各用独立资金池试算。数据保存在当前浏览器和网址下。</p>
       <div class="festive tree-box" aria-hidden="true">
         <div class="coins" id="coins"><i></i><i></i><i></i><i></i><i></i><i></i></div>
         <svg class="tree" viewBox="0 0 120 150">
@@ -158,7 +159,7 @@
       <button type="button" role="tab" aria-selected="false" data-tab="history">历史研究</button>
     </div>
     <div id="tab-windows" role="tabpanel"><div class="table-wrap"><table id="winTable"></table></div></div>
-    <div id="tab-history" role="tabpanel" hidden><div class="table-wrap"><table id="histTable"></table></div><p class="note">研究配比来自两条独立模拟仓位，不是你的实际成交；历史表现不代表未来收益。</p></div>
+    <div id="tab-history" role="tabpanel" hidden><div class="table-wrap"><table id="histTable"></table></div><p class="note">此表按两条单策略的模拟仓位计算配比，包含假设费用和现金收益。<span id="histScope"></span></p></div>
   </section>
 </main>
 

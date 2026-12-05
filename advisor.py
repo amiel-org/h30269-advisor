@@ -1286,9 +1286,12 @@ def evaluate_rules(
             return result(
                 "overheat_protected",
                 "持有，暂停新增",
-                f"相对差已过热，但红利全收益120日仅{(own_ret120 if own_ret120 is not None else float('nan')):.2f}%，"
-                f"未达到{float(sell_thresholds.get('target_120d_return_min') or 0.0):.0f}%自身涨幅确认；"
-                "大盘下跌造成的相对强势不算红利过热",
+                (
+                    "红利全收益120日涨幅数据缺失，等待数据后复核减仓"
+                    if own_ret120 is None
+                    else f"红利全收益120日涨幅为{own_ret120:.2f}%，低于"
+                    f"{float(sell_thresholds.get('target_120d_return_min') or 0.0):.0f}%的减仓确认门槛"
+                ),
                 confirmed=False,
                 scope="战术仓",
                 planned_pct=reduce_pct,
