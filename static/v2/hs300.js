@@ -16,7 +16,7 @@ const WINDOW_KEYS = ["full", "10y", "5y"];
 const WINDOW_LABEL = { full: "全历史", "10y": "近10年", "5y": "近5年" };
 const TONE = { positive: "偏正面", caution: "需留意", warning: "偏负面", wait: "中性", neutral: "中性" };
 
-const state = { data: null, flows: null, view: "close", liveAvailable: false, picked: false, failed: false, error: "", busy: false, range: 132, chartSig: "" };
+const state = { data: null, flows: null, expectation: null, view: "close", liveAvailable: false, picked: false, failed: false, error: "", busy: false, range: 132, chartSig: "" };
 const inputs = { pos: $("#inPos"), budget: $("#inBudget") };
 for (const [key, el] of Object.entries(inputs)) {
   const saved = store.get(KEYS[key], null);
@@ -243,6 +243,42 @@ function renderEvidence() {
   $("#repairNote").textContent = rep.note || "";
 }
 
+function renderExpectation() {
+  const e = state.expectation;
+  const box = $("#expect");
+  if (!box) return;
+  const y = e?.kind === "hs300-one-year-expectation" ? e.one_year_from_empty : null;
+  const full = e?.kind === "hs300-one-year-expectation" ? e.full_sample : null;
+  if (!y || !full || !e.sample) { box.hidden = true; return; }
+  box.hidden = false;
+  $("#expectRange").textContent = `${day(e.sample.start)} → ${day(e.sample.end)} · ${e.config_version}`;
+  const tile = (label, value) => h("div", { class: "tile" }, h("span", { text: label }), h("strong", { class: "num", text: value }));
+  $("#expectTiles").replaceChildren(
+    tile("一年中位数", pct(y.median, 1)),
+    tile("25% 分位", pct(y.p25, 1)),
+    tile("75% 分位", pct(y.p75, 1)),
+    tile("最差一年", pct(y.min, 1)),
+    tile("最好一年", pct(y.max, 1)),
+    tile("一年后亏损", pct(y.share_negative, 1)),
+    tile("低于现金利息", pct(y.share_below_cash, 1)),
+    tile(`达到全样本年化 ${pct(full.cagr, 2)}`, pct(y.share_at_or_above_full_cagr, 1)),
+    tile("全年零成交", pct(y.share_no_trade, 1)),
+    tile("平均仓位中位数", pct(y.median_avg_exposure, 1)));
+  const head = (cells) => h("thead", {}, h("tr", {}, ...cells.map((c) => h("th", { text: c }))));
+  const row = (cells) => h("tr", {}, ...cells.map((c, i) => h("td", { class: i ? "num" : null, text: c })));
+  $("#expectYearly").replaceChildren(head(["年份", "策略账户", "沪深300全收益", "平均仓位", "调仓"]),
+    h("tbody", {}, ...e.yearly.map((r) => row([r.partial ? `${r.year}（不完整）` : r.year,
+      pct(r.strategy, 1), pct(r.index, 1), pct(r.avg_exposure, 1), `${r.trades} 次`]))));
+  const a = e.account;
+  const latest = e.latest_window;
+  $("#expectNote").textContent =
+    `口径：账户从${a.start_state}起步，每次一档 ${pct(a.step_size, 1)}，买入 ${a.buy_confirm_closes} 个收盘确认、卖出 ${a.sell_confirm_closes} 个收盘确认，仓位差 ${pct(a.deadband, 0)} 以内不动；${a.timing}；单边 ${(a.fee_one_way * 10000).toFixed(0)}bp、ETF 年费 ${pct(a.etf_fee_annual, 2)}、现金年化 ${pct(a.cash_yield_annual, 2)}。` +
+    `一年预期取 ${y.windows} 个历史起点，每个起点都从空仓按同一套规则做满 ${y.window_trading_days} 个交易日。` +
+    `全样本 ${day(full.start)} → ${day(full.end)}（${full.years.toFixed(1)} 年）年化 ${pct(full.cagr, 2)}、平均仓位 ${pct(full.avg_exposure, 1)}；同期指数全收益年化 ${pct(full.index_cagr, 2)}、最大回撤 ${pct(full.index_max_drawdown, 1)}。` +
+    (latest ? `最近一个完整年度 ${day(latest.start)} → ${day(latest.end)}：策略 ${pct(latest.strategy, 1)}，平均仓位 ${pct(latest.avg_exposure, 1)}，调仓 ${latest.trades} 次，同期指数 ${pct(latest.index, 1)}。` : "") +
+    `这是样本内历史模拟，不是未来一年的预测；模型按资金池固定、时间加权计算，如果你边攒钱边投，个人收益率会不同。`;
+}
+
 function renderFlows() {
   const f = state.flows;
   if (!f) return;
@@ -328,6 +364,12 @@ async function load({ announce = false } = {}) {
     state.flows = { status: "unavailable", warning: "资金观察暂时连接失败，不影响上方估值与仓位分析。" };
   }
   renderFlows();
+  try {
+    state.expectation = await getJson("/static/v2/hs300-year-expectation.json");
+  } catch {
+    state.expectation = null;
+  }
+  renderExpectation();
 }
 
 function execSheet(r) {

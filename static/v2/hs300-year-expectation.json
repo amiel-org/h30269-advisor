@@ -1,0 +1,169 @@
+{
+  "kind": "hs300-one-year-expectation",
+  "config_version": "v2.6",
+  "sample": {
+    "snapshot": "raw_data.json",
+    "start": "20110628",
+    "end": "20261013",
+    "trading_days": 3647
+  },
+  "account": {
+    "start_state": "100% 现金、0 仓位",
+    "step_size": 0.125,
+    "deadband": 0.05,
+    "buy_confirm_closes": 1,
+    "sell_confirm_closes": 2,
+    "fee_one_way": 0.0005,
+    "etf_fee_annual": 0.002,
+    "cash_yield_annual": 0.018,
+    "timing": "收盘出信号，次一交易日收盘成交"
+  },
+  "full_sample": {
+    "start": "20140822",
+    "end": "20261013",
+    "years": 12.1424,
+    "cagr": 0.093913,
+    "end_nav": 2.974,
+    "avg_exposure": 0.3993,
+    "trades": 91,
+    "index_cagr": 0.0733,
+    "index_max_drawdown": -0.460589
+  },
+  "yearly": [
+    {
+      "year": "2014",
+      "strategy": 0.242965,
+      "index": 0.494906,
+      "avg_exposure": 0.6246,
+      "trades": 29,
+      "partial": true
+    },
+    {
+      "year": "2015",
+      "strategy": 0.032131,
+      "index": 0.072163,
+      "avg_exposure": 0.0017,
+      "trades": 3,
+      "partial": false
+    },
+    {
+      "year": "2016",
+      "strategy": 0.052743,
+      "index": -0.092588,
+      "avg_exposure": 0.1054,
+      "trades": 11,
+      "partial": false
+    },
+    {
+      "year": "2017",
+      "strategy": 0.017938,
+      "index": 0.242512,
+      "avg_exposure": 0,
+      "trades": 0,
+      "partial": false
+    },
+    {
+      "year": "2018",
+      "strategy": -0.004207,
+      "index": -0.236374,
+      "avg_exposure": 0.0764,
+      "trades": 9,
+      "partial": false
+    },
+    {
+      "year": "2019",
+      "strategy": 0.391801,
+      "index": 0.391868,
+      "avg_exposure": 0.9999,
+      "trades": 2,
+      "partial": false
+    },
+    {
+      "year": "2020",
+      "strategy": 0.186662,
+      "index": 0.298918,
+      "avg_exposure": 0.5084,
+      "trades": 9,
+      "partial": false
+    },
+    {
+      "year": "2021",
+      "strategy": 0.018182,
+      "index": -0.035167,
+      "avg_exposure": 0.032,
+      "trades": 3,
+      "partial": false
+    },
+    {
+      "year": "2022",
+      "strategy": -0.009084,
+      "index": -0.198367,
+      "avg_exposure": 0.3491,
+      "trades": 9,
+      "partial": false
+    },
+    {
+      "year": "2023",
+      "strategy": -0.093165,
+      "index": -0.091354,
+      "avg_exposure": 1,
+      "trades": 0,
+      "partial": false
+    },
+    {
+      "year": "2024",
+      "strategy": 0.222701,
+      "index": 0.182395,
+      "avg_exposure": 0.8843,
+      "trades": 7,
+      "partial": false
+    },
+    {
+      "year": "2025",
+      "strategy": 0.160958,
+      "index": 0.209836,
+      "avg_exposure": 0.6621,
+      "trades": 8,
+      "partial": false
+    },
+    {
+      "year": "2026",
+      "strategy": 0.012763,
+      "index": -0.058817,
+      "avg_exposure": 0.002,
+      "trades": 1,
+      "partial": true
+    }
+  ],
+  "one_year_from_empty": {
+    "window_trading_days": 252,
+    "windows": 295,
+    "min": -0.156294,
+    "p25": 0.017022,
+    "median": 0.036341,
+    "p75": 0.110131,
+    "max": 0.42272,
+    "share_negative": 0.1288,
+    "share_below_cash": 0.2576,
+    "share_at_or_above_full_cagr": 0.2542,
+    "share_no_trade": 0.0847,
+    "median_avg_exposure": 0.102,
+    "median_first_buy_days": 7
+  },
+  "model_first_year": {
+    "start": "20140822",
+    "end": "20150824",
+    "strategy": 0.257376,
+    "index": 0.405862,
+    "avg_exposure": 0.2234,
+    "trades": 29
+  },
+  "latest_window": {
+    "start": "20250922",
+    "end": "20261013",
+    "strategy": 0.017722,
+    "index": -0.031612,
+    "avg_exposure": 0.0015,
+    "trades": 1
+  }
+}
