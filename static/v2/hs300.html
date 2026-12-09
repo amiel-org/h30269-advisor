@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<meta name="color-scheme" content="light">
+<meta name="color-scheme" content="dark">
 <title>沪深300 · 决策台</title>
 <link rel="stylesheet" href="/static/v2/tokens.css">
 <link rel="stylesheet" href="/static/v2/app.css">
@@ -124,24 +124,31 @@
     </article>
   </section>
 
-  <section class="evidence">
+  <section class="evidence one-col">
     <article class="engine glass reveal">
-      <header><h2>三窗口与阶梯</h2><span class="ver num" id="winVer"></span></header>
-      <div class="wins" id="hsWins"></div>
-      <div class="ladder">
-        <h3>PE 分位阶梯 · 你现在在这一档</h3>
-        <div class="rungs" id="rungs"><span class="marker" id="marker"></span></div>
+      <header><h2>三窗口分位游标尺</h2><span class="ver num" id="winVer"></span></header>
+      <h3 class="subhead">阶梯对照 · PE 分位越低仓位越高</h3>
+      <div class="ruler" id="ruler"></div>
+      <div class="ruler-axis" aria-hidden="true">
+        <span style="left:0%">PE 分位 0%</span><span style="left:30%">30</span><span style="left:40%">40</span><span style="left:50%">50</span><span style="left:60%">60</span><span style="left:70%">70</span><span style="left:100%">100%</span>
       </div>
+      <ul class="ruler-legend">
+        <li><i class="lg-band"></i>色带越亮 = 该档仓位越高</li>
+        <li><i class="lg-hyst"></i>浅带 = ±2.0 分位回滞缓冲</li>
+        <li><i class="lg-pe"></i>实心点 = PE 分位</li>
+        <li><i class="lg-erp"></i>空心点 = ERP 分位</li>
+      </ul>
+      <p class="note" id="rulerNote"></p>
     </article>
+  </section>
+
+  <section class="evidence">
     <article class="engine glass reveal">
       <header><h2>下一步在哪里</h2><span class="ver">观察线，不是限价单</span></header>
       <div class="levels" id="levels"></div>
       <h3 class="subhead">当前测算 / 正式收盘</h3>
       <div class="table-wrap"><table id="compare"></table></div>
     </article>
-  </section>
-
-  <section class="evidence">
     <article class="engine glass reveal">
       <header><h2>ETF 资金观察</h2><span class="ver num" id="flowsAsOf"></span></header>
       <dl class="facts" id="flowFacts"></dl>
@@ -149,6 +156,9 @@
       <div class="spark" id="flowSpark"></div>
       <p class="note" id="flowNote"></p>
     </article>
+  </section>
+
+  <section class="evidence one-col">
     <article class="engine glass reveal">
       <header><h2>历史表现与回补</h2><span class="ver num" id="histRange"></span></header>
       <div class="seg" role="tablist" aria-label="明细">
@@ -180,3 +190,4 @@
 <script type="module" src="/static/v2/hs300.js"></script>
 </body>
 </html>
+

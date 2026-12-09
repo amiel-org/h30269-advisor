@@ -3,8 +3,8 @@ let chart = null;
 let resize = null;
 
 const COLOR = {
-  up: "#c8323a", down: "#0b7a5c", ma20: "#5d7ce2", ma60: "#d9912b", ma250: "#14967c",
-  grid: "rgba(20,23,26,.06)", text: "#6f7983", border: "rgba(20,23,26,.10)",
+  up: "#F04438", down: "#17B26A", ma20: "#4C8DFF", ma60: "#F5A524", ma250: "#A78BFA",
+  grid: "rgba(255,255,255,.05)", text: "#98A2B3", border: "rgba(255,255,255,.10)",
 };
 
 export function renderChart(box, { bars = [], ma = {}, levels = [], range = 132 } = {}) {
@@ -46,3 +46,5 @@ export function renderChart(box, { bars = [], ma = {}, levels = [], range = 132 
   resize.observe(box);
   return chart;
 }
+
+

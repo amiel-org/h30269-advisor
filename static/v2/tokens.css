@@ -1,20 +1,78 @@
+/* 决策台设计系统 · Terminal Noir（暗色专业版）
+   依据 ui-ux-pro-max：dark-mode-oled（深黑/极简辉光/正文对比度 ≥7:1）
+   + data-dense-dashboard（12 栅格/KPI 磁贴/紧凑表格）+ Minimal Swiss 字体策略。
+   颜色只承担语义：A 股口径红涨绿跌；蓝色只做交互与品牌。 */
 :root{
-  color-scheme:light;
-  --canvas:#f3f2ee;
-  --ink:#14171a;--ink-2:#3d4650;--ink-3:#6f7983;--ink-4:#9aa3ab;
-  --hair:rgba(20,23,26,.08);--hair-2:rgba(20,23,26,.14);
-  --glass-edge:rgba(20,23,26,.06);
-  --glass-shadow:0 1px 0 rgba(255,255,255,.7) inset,0 18px 40px -22px rgba(20,23,26,.22),0 2px 6px -2px rgba(20,23,26,.06);
-  --blur:22px;
-  --buy:#c8323a;--buy-soft:rgba(200,50,58,.10);
-  --sell:#0b7a5c;--sell-soft:rgba(11,122,92,.10);
-  --wait:#a86a12;--wait-soft:rgba(168,106,18,.12);
-  --info:#2f5ec4;--info-soft:rgba(47,94,196,.12);
-  --asset-hs:#2f5ec4;--asset-div:#b87514;--asset-cash:rgba(20,23,26,.24);
-  --font:ui-sans-serif,-apple-system,"Segoe UI","PingFang SC","Hiragino Sans GB","Microsoft YaHei UI","Noto Sans SC",sans-serif;
-  --t-12:.75rem;--t-13:.8125rem;--t-14:.875rem;--t-16:1rem;--t-20:1.25rem;--t-28:1.75rem;--t-40:2.5rem;--t-56:3.5rem;
-  --s-2:8px;--s-3:12px;--s-4:16px;--s-5:20px;--s-6:24px;--s-8:32px;
-  --r-1:10px;--r-2:16px;--r-3:22px;
-  --ease:cubic-bezier(.2,.8,.2,1);--ease-out:cubic-bezier(.16,1,.3,1);
+  color-scheme:dark;
+
+  /* 画布与表面 */
+  --bg:#07090E;
+  --bg-2:#0B0E15;
+  --surface:#10131B;
+  --surface-2:#151923;
+  --surface-3:#1B202C;
+  --surface-4:#232938;
+
+  /* 发丝线 */
+  --line:rgba(255,255,255,.07);
+  --line-2:rgba(255,255,255,.12);
+  --line-3:rgba(255,255,255,.20);
+
+  /* 文字（主文字对比度 > 12:1，次级 > 7:1） */
+  --ink:#F5F7FA;
+  --ink-2:#C6CDD9;
+  --ink-3:#98A2B3;
+  --ink-4:#7A8596;
+
+  /* 品牌 / 交互 */
+  --accent:#4C8DFF;
+  --accent-2:#7AA8FF;
+  --accent-soft:rgba(76,141,255,.14);
+
+  /* 语义：A 股红涨绿跌 */
+  --up:#F04438;   --up-soft:rgba(240,68,56,.14);
+  --down:#17B26A; --down-soft:rgba(23,178,106,.14);
+  --wait:#F5A524; --wait-soft:rgba(245,165,36,.14);
+  --info:#4C8DFF; --info-soft:rgba(76,141,255,.14);
+
+  /* 旧变量名兼容（JS 与历史样式仍引用） */
+  --buy:var(--up);     --buy-soft:var(--up-soft);
+  --sell:var(--down);  --sell-soft:var(--down-soft);
+  --canvas:var(--bg);
+  --hair:var(--line);  --hair-2:var(--line-2);
+
+  /* 资产色 */
+  --asset-hs:#4C8DFF;
+  --asset-div:#F5A524;
+  --asset-cash:rgba(255,255,255,.20);
+
+  /* 字体：只用本机字体栈（不依赖境外 CDN），数字等宽 */
+  --font:"Inter","Segoe UI Variable Text","Segoe UI",system-ui,-apple-system,"PingFang SC","Hiragino Sans GB","Microsoft YaHei UI","Noto Sans SC",sans-serif;
+  --font-display:"Inter","Segoe UI Variable Display","Segoe UI",system-ui,-apple-system,"PingFang SC","Microsoft YaHei UI","Noto Sans SC",sans-serif;
+
+  /* 字号阶梯 */
+  --t-11:.6875rem;--t-12:.75rem;--t-13:.8125rem;--t-14:.875rem;--t-15:.9375rem;
+  --t-16:1rem;--t-18:1.125rem;--t-20:1.25rem;--t-24:1.5rem;--t-28:1.75rem;
+  --t-32:2rem;--t-40:2.5rem;--t-56:3.5rem;--t-72:4.5rem;
+
+  /* 间距（4/8 节奏） */
+  --s-1:4px;--s-2:8px;--s-3:12px;--s-4:16px;--s-5:20px;--s-6:24px;--s-7:28px;--s-8:32px;--s-10:40px;
+
+  /* 圆角 */
+  --r-1:8px;--r-2:12px;--r-3:16px;--r-4:20px;--r-pill:999px;
+
+  /* 高度：暗色下阴影极轻，靠边框和层次 */
+  --shadow-1:0 1px 0 rgba(255,255,255,.03) inset,0 8px 24px -20px rgba(0,0,0,.9);
+  --shadow-2:0 1px 0 rgba(255,255,255,.04) inset,0 18px 40px -28px rgba(0,0,0,.95);
+  --shadow-3:0 1px 0 rgba(255,255,255,.06) inset,0 40px 80px -40px rgba(0,0,0,1);
+
+  /* 动效 */
+  --ease:cubic-bezier(.2,.8,.2,1);
+  --ease-out:cubic-bezier(.16,1,.3,1);
   --d-1:140ms;--d-2:240ms;--d-3:420ms;--d-4:700ms;
+  /* 规则链状态图标（mask 用，颜色跟随 currentColor） */
+  --ico-check:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M9 16.2 4.8 12l-1.4 1.4L9 19 21 7l-1.4-1.4z'/%3E%3C/svg%3E");
+  --ico-x:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M19 6.41 17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z'/%3E%3C/svg%3E");
+  --ico-wait:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Ccircle cx='12' cy='12' r='4'/%3E%3C/svg%3E");
+  --ico-arrow:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M12 4l-1.41 1.41L16.17 11H4v2h12.17l-5.58 5.59L12 20l8-8z'/%3E%3C/svg%3E");
 }

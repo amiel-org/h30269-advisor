@@ -145,7 +145,12 @@ function renderLog() {
 }
 
 function node(stateName, label, detail, mark) {
-  return h("div", { class: `node ${stateName}` }, h("span", { class: "ico", text: mark }), h("div", {}, h("b", { text: label }), h("span", { text: detail })));
+  const parts = String(detail ?? "").split(" \u00b7 ").map((part) => part.trim()).filter(Boolean);
+  return h("div", { class: `node ${stateName}` },
+    h("span", { class: "ico", text: mark, "aria-hidden": "true" }),
+    h("div", { class: "node-body" },
+      h("b", { text: label }),
+      h("div", { class: "node-facts" }, ...parts.map((part) => h("em", { text: part })))));
 }
 
 function renderEvidence() {

@@ -45,6 +45,7 @@ export function toast(message, node = null) {
 }
 
 export function reveal(root = document) {
+  document.documentElement.classList.add("motion");
   const items = [...root.querySelectorAll(".reveal")];
   if (reducedMotion() || !("IntersectionObserver" in window)) {
     items.forEach((node) => node.classList.add("in"));
@@ -59,3 +60,5 @@ export function reveal(root = document) {
   }, { threshold: 0.08 });
   items.forEach((node) => observer.observe(node));
 }
+
+

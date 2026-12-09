@@ -9,9 +9,9 @@ export function initFestive() {
   const button = document.querySelector("#festiveBtn");
   const coins = document.querySelector("#coins");
   const action = document.querySelector("#action");
-  let on = true;
+  let on = false;
   try {
-    on = localStorage.getItem(KEY) !== "0";
+    on = localStorage.getItem(KEY) === "1";
   } catch {}
   const apply = () => {
     document.body.classList.toggle("festive-off", !on);
@@ -46,3 +46,4 @@ export function initFestive() {
     },
   };
 }
+

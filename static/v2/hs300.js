@@ -16,6 +16,46 @@ const WINDOW_KEYS = ["full", "10y", "5y"];
 const WINDOW_LABEL = { full: "全历史", "10y": "近10年", "5y": "近5年" };
 const TONE = { positive: "偏正面", caution: "需留意", warning: "偏负面", wait: "中性", neutral: "中性" };
 
+// 三窗口分位游标尺：把 PE 阶梯、±2.0 分位回滞缓冲、PE/ERP 分位画在同一条 0-100% 刻度上
+const HYSTERESIS_PP = 2.0; // hs300/config.json allocation.hysteresis.pe_percentile_pp
+const LADDER_BANDS = LADDER.map((rung, i) => ({ from: rung.min, to: LADDER[i - 1]?.min ?? 100, exposure: rung.exposure }));
+const LADDER_EDGES = [30, 40, 50, 60, 70];
+
+function renderRuler(windows, consensus) {
+  const box = $("#ruler");
+  if (!box) return;
+  const scale = h("div", { class: "ruler-scale", "aria-hidden": "true" },
+    ...LADDER_BANDS.map((band) => h("i", { class: "band", style: `left:${band.from}%;width:${band.to - band.from}%;--tone:${band.exposure}` },
+      h("span", { text: pct(band.exposure, 1) }))));
+  box.replaceChildren(scale, ...WINDOW_KEYS.map((key) => {
+    const w = windows[key] || {};
+    const pe = Number(w.pe_percentile ?? 0);
+    const erp = Number(w.erp_percentile ?? 0);
+    return h("div", { class: "ruler-row" },
+      h("div", { class: "ruler-head" },
+        h("span", { class: "ruler-name", text: WINDOW_LABEL[key] }),
+        h("span", { class: "ruler-facts num" },
+          h("em", { class: "pe", text: `PE ${pe.toFixed(1)}%` }),
+          h("em", { class: "erp", text: `ERP ${erp.toFixed(1)}%` })),
+        h("b", { class: "ruler-target num", text: pct(w.exposure ?? 0) })),
+      h("div", { class: "ruler-track" },
+        ...LADDER_BANDS.map((band) => h("i", { class: "band", style: `left:${band.from}%;width:${band.to - band.from}%;--tone:${band.exposure}` })),
+        ...LADDER_EDGES.map((edge) => h("i", { class: "hyst", style: `left:${edge - HYSTERESIS_PP}%;width:${HYSTERESIS_PP * 2}%` })),
+        ...LADDER_EDGES.map((edge) => h("i", { class: "tick", style: `left:${edge}%` })),
+        h("i", { class: "cursor pe", style: `left:${pe}%`, title: `PE 分位 ${pe.toFixed(1)}%` }),
+        h("i", { class: "cursor erp", style: `left:${erp}%`, title: `ERP 分位 ${erp.toFixed(1)}%` })));
+  }));
+  const c = consensus || {};
+  const note = $("#rulerNote");
+  if (note) {
+    const lo = pct(c.min_exposure ?? 0);
+    const hi = pct(c.max_exposure ?? 0);
+    const agreed = Boolean(c.agreed);
+    const target = agreed && typeof c.exposure === "number" ? `目标 ${pct(c.exposure)}` : "维持现仓（HOLD）";
+    note.textContent = `三窗口目标 ${lo}–${hi}，${agreed ? "一致" : "分歧"}，${target}。目标仓位 = min(PE 阶梯, ERP 闸门 30/70) 后向下取整到 12.5% 网格；边界两侧各 2.0 个分位点是回滞缓冲，避免阈值附近来回调仓。`;
+  }
+}
+
 const state = { data: null, flows: null, expectation: null, view: "close", liveAvailable: false, picked: false, failed: false, error: "", busy: false, range: 132, chartSig: "" };
 const inputs = { pos: $("#inPos"), budget: $("#inBudget") };
 for (const [key, el] of Object.entries(inputs)) {
@@ -191,18 +231,7 @@ function renderEvidence() {
   }));
 
   $("#winVer").textContent = live ? "盘中" : "收盘";
-  $("#hsWins").replaceChildren(...WINDOW_KEYS.map((key) => {
-    const bar = h("i");
-    requestAnimationFrame(() => requestAnimationFrame(() => { bar.style.width = pct(windows[key]?.exposure ?? 0); }));
-    return h("div", { class: "row" }, h("span", { text: WINDOW_LABEL[key] }), h("div", { class: "track" }, bar),
-      h("span", { class: "num", text: pct(windows[key]?.exposure ?? 0) }));
-  }));
-  const labels = ["≥70%", "60–70%", "50–60%", "40–50%", "30–40%", "<30%"];
-  const pe = windows.full?.pe_percentile ?? d.pe_percentile ?? 0;
-  const index = Math.max(0, LADDER.findIndex((rung) => pe >= rung.min));
-  $("#rungs").replaceChildren(h("span", { class: "marker", id: "marker" }),
-    ...LADDER.map((rung, i) => h("div", { class: i === index ? "rung on" : "rung" }, h("b", { class: "num", text: pct(rung.exposure) }), labels[i])));
-  requestAnimationFrame(() => requestAnimationFrame(() => { $("#marker").style.left = `${(index + 0.5) / LADDER.length * 100}%`; }));
+  renderRuler(windows, live ? state.data.analysis?.consensus : d.consensus);
 
   const distance = (level) => (level > 0 && price > 0 ? `${((level / price - 1) * 100 >= 0 ? "+" : "")}${((level / price - 1) * 100).toFixed(1)}%` : "--");
   $("#levels").replaceChildren(...[["buy", "加仓观察", levels.buy], ["sell", "减仓观察", levels.sell]].map(([key, label, level]) => h("div", { class: `level ${key}` },

@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<meta name="color-scheme" content="light">
+<meta name="color-scheme" content="dark">
 <title>红利低波 · 决策台</title>
 <link rel="stylesheet" href="/static/v2/tokens.css">
 <link rel="stylesheet" href="/static/v2/app.css">
@@ -115,18 +115,24 @@
     </aside>
   </section>
 
-  <section class="evidence">
+  <section class="evidence one-col">
     <article class="engine glass reveal">
       <header><h2>关键指标</h2><span class="ver num" id="factsVer"></span></header>
       <dl class="facts" id="facts"></dl>
       <p class="note" id="factsNote"></p>
     </article>
+  </section>
+
+  <section class="evidence one-col">
     <article class="engine glass reveal">
-      <header><h2>加仓链与减仓链</h2><span class="ver">规则走到哪一步</span></header>
+      <header><h2>规则流水线</h2><span class="ver">规则走到哪一步</span><span class="ver num" id="gateVer"></span></header>
       <h3 class="subhead">加仓链</h3>
       <div class="chain" id="buyChain"></div>
       <h3 class="subhead">减仓链</h3>
       <div class="chain" id="reduceChain"></div>
+      <h3 class="subhead">减仓四道闸</h3>
+      <div class="chain" id="gates"></div>
+      <p class="note" id="gateNote"></p>
     </article>
   </section>
 
@@ -145,17 +151,9 @@
 
   <section class="evidence">
     <article class="engine glass reveal">
-      <header><h2>减仓四道闸</h2><span class="ver num" id="gateVer"></span></header>
-      <div class="chain" id="gates"></div>
-      <p class="note" id="gateNote"></p>
-    </article>
-    <article class="engine glass reveal">
       <header><h2>数据来源</h2><span class="ver">收盘核验</span></header>
       <div class="table-wrap"><table id="sources"></table></div>
     </article>
-  </section>
-
-  <section class="evidence one-col">
     <article class="engine glass reveal">
       <header><h2>最近判定</h2><span class="ver num" id="historyVer"></span></header>
       <div class="table-wrap"><table id="history"></table></div>
@@ -172,3 +170,4 @@
 <script type="module" src="/static/v2/dividend.js"></script>
 </body>
 </html>
+
